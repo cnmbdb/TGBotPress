@@ -26,16 +26,22 @@ async function configFor(pool, botRid) {
 async function appendCloneProxyButton(pool, botRid, chatType, markup) {
   if (chatType !== "private") return markup;
   try {
-    const result = await pool.query("SELECT is_enable AS enabled FROM t_telegram_clone_proxy_config WHERE master_bot_rid=$1 LIMIT 1", [botRid]);
+    const result = await pool.query(`SELECT c.is_enable AS enabled,k.keyboard_icon_custom_emoji_id AS emoji_id
+      FROM t_telegram_clone_proxy_config c
+      LEFT JOIN LATERAL (SELECT keyboard_icon_custom_emoji_id FROM t_telegram_bot_keyboard
+        WHERE keyboard_type=1 AND keyboard_name=$2 AND status=0 ORDER BY seq_sn DESC,rid DESC LIMIT 1) k ON true
+      WHERE c.master_bot_rid=$1 LIMIT 1`, [botRid, CLONE_PROXY_BUTTON]);
     if (Number(result.rows[0]?.enabled) !== 1) return markup;
+    const emojiId = String(result.rows[0]?.emoji_id ?? "").match(/(?:emoji-id=["']?)?(\d+)/u)?.[1];
+    const entryButton = { text: CLONE_PROXY_BUTTON, ...(emojiId ? { icon_custom_emoji_id: emojiId } : {}) };
     const value = markup && typeof markup === "object" ? markup : {};
     if (Array.isArray(value.inline_keyboard)) return markup;
     const current = Array.isArray(value.keyboard) ? value.keyboard : [];
     const hasEntry = current.some((row) => Array.isArray(row) && row.some((button) => ["\u514B\u9686/\u4EE3\u7406", "\u514B\u9686/\u4EE3\u7406\u673A\u5668\u4EBA", "\u514B\u9686\u4EE3\u7406\u673A\u5668\u4EBA"].includes(typeof button === "string" ? button : String(button?.text ?? ""))));
     if (hasEntry) return markup;
     const contactRow = current.findIndex((row) => Array.isArray(row) && row.some((button) => (typeof button === "string" ? button : String(button?.text ?? "")) === "\u{1F468}\u8054\u7CFB\u5BA2\u670D"));
-    const keyboard = current.map((row, index) => index === contactRow ? [{ text: CLONE_PROXY_BUTTON }, ...row] : row);
-    const next = contactRow >= 0 ? keyboard : [...keyboard, [{ text: CLONE_PROXY_BUTTON }]];
+    const keyboard = current.map((row, index) => index === contactRow ? [entryButton, ...row] : row);
+    const next = contactRow >= 0 ? keyboard : [...keyboard, [entryButton]];
     return { ...value, keyboard: next, resize_keyboard: value.resize_keyboard ?? true, one_time_keyboard: value.one_time_keyboard ?? false };
   } catch {
     return markup;

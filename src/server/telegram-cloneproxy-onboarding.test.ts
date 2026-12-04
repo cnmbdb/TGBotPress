@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { appendCloneProxyButton, CLONE_PROXY_BUTTON, handleTelegramCloneProxyUpdate, telegramCloneProxyClaimPredicate } from './telegram-cloneproxy-onboarding.server'
 
 const enabledPool = { query: async (sql: string) => {
-  if (sql.includes('AS enabled')) return { rows: [{ enabled: 1 }] }
+  if (sql.includes('AS enabled')) return { rows: [{ enabled: 1, emoji_id: 'emoji-id=5417987422975718474' }] }
   if (sql.includes('FROM t_telegram_clone_proxy_config c JOIN')) return { rows: [{
     is_enable: 1, charge_enable: 0, open_price: '0', default_revenue_ratio: '20',
     merchant_limit: 5, bot_token: '12345:Abcdefghijklmnopqrstuvwxyz_123', recharge_wallet_addr: null,
@@ -15,6 +15,7 @@ test('clone proxy entry button is appended only to enabled private reply keyboar
   const markup = { keyboard: [[{ text: 'Help' }]], resize_keyboard: true }
   const appended = await appendCloneProxyButton(enabledPool as never, 8, 'private', markup) as { keyboard: unknown[][] }
   assert.equal((appended.keyboard[1][0] as { text: string }).text, CLONE_PROXY_BUTTON)
+  assert.equal((appended.keyboard[1][0] as { icon_custom_emoji_id: string }).icon_custom_emoji_id, '5417987422975718474')
   const unchanged = await appendCloneProxyButton(enabledPool as never, 8, 'group', markup)
   assert.equal(unchanged, markup)
   assert.deepEqual(await appendCloneProxyButton(enabledPool as never, 8, 'private', {
@@ -24,9 +25,9 @@ test('clone proxy entry button is appended only to enabled private reply keyboar
   assert.match(telegramCloneProxyClaimPredicate, /克隆\/代理机器人/u)
 })
 
-test('clone proxy entry button is sent as a persistent private keyboard when a reply has no keyboard', async () => {
+test('clone proxy entry button is sent as a persistent private keyboard and carries the saved emoji', async () => {
   const appended = await appendCloneProxyButton(enabledPool as never, 8, 'private', null) as { keyboard: unknown[][]; resize_keyboard: boolean; one_time_keyboard: boolean }
-  assert.deepEqual(appended, { keyboard: [[{ text: CLONE_PROXY_BUTTON }]], resize_keyboard: true, one_time_keyboard: false })
+  assert.deepEqual(appended, { keyboard: [[{ text: CLONE_PROXY_BUTTON, icon_custom_emoji_id: '5417987422975718474' }]], resize_keyboard: true, one_time_keyboard: false })
   const inline = { inline_keyboard: [[{ text: 'Existing action', callback_data: 'existing' }]] }
   assert.equal(await appendCloneProxyButton(enabledPool as never, 8, 'private', inline), inline)
 })
