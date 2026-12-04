@@ -441,6 +441,10 @@ async function redeployRailway(_target: "images" | "admin") {
   }
   return { ok, message: messages.join("；"), checks: {} }
 }
+export async function redeployLatestRailwayImage() {
+  if (railwayDriver() !== "railway") throw new Error("railway_deployment_unavailable")
+  return redeployRailway("images")
+}
 async function performUpdate(target: Target) {
   const status = await getStatus()
   const targetChecks = target === "images"

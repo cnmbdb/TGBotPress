@@ -1,4 +1,5 @@
 import { createProcessSupervisor } from './process-supervisor.mjs'
+import { activateBuiltinPackageOverrides } from './builtin-plugin-overrides.mjs'
 
 const allowedModes = new Set(['all', 'web', 'worker'])
 const mode = process.env.PLATFORM_PROCESS_MODE || 'web'
@@ -10,6 +11,7 @@ if (!allowedModes.has(mode)) {
 const supervisor = createProcessSupervisor()
 
 try {
+  await activateBuiltinPackageOverrides()
   const migration = await supervisor.runChild({ label: 'database migration', args: ['scripts/migrate-production.mjs'] })
   if (supervisor.stopping || migration.code !== 0) {
     process.exitCode = migration.code || (supervisor.stopping ? 0 : 1)

@@ -8,11 +8,34 @@ import { enqueuePluginConfigRefresh } from '../plugins/plugin-config-links.serve
 import { pluginInstallRecords, recordBuiltinPluginInstall, recordPluginInstallFailure } from '../plugins/install-records.server'
 import { trustedPackageForPlugin } from '../plugins/install-policy.server'
 import { installRemotePlugin } from '../plugins/remote-install.server'
+import { installBuiltinNpmPackageUpdate, loadedBuiltinPluginVersion } from '../plugins/builtin-package-update.server'
+import { redeployLatestRailwayImage } from './settings-version.server'
 
 const headers = { 'Cache-Control': 'no-store' }
 let statusCache: { userId: string; expiresAt: number; payload: { plugins: unknown[] } } | null = null
+const npmVersionCache = new Map<string, { expiresAt: number; version: string | null }>()
 type User = Awaited<ReturnType<typeof identity>>
 const hasModuleAccess = (user: User, plugin: typeof pluginCatalog[number]) => plugin.menuRoutes.some(route => can(user, '', route))
+
+async function latestNpmVersion(packageName: string) {
+  const cached = npmVersionCache.get(packageName)
+  if (cached && cached.expiresAt > Date.now()) return cached.version
+  try {
+    const response = await fetch(`https://registry.npmjs.org/${packageName.replace('/', '%2f')}/latest`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(4_000) })
+    if (!response.ok) throw new Error('npm_registry_unavailable')
+    const data = await response.json() as { name?: unknown; version?: unknown }
+    const version = data.name === packageName && typeof data.version === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.test(data.version) ? data.version : null
+    npmVersionCache.set(packageName, { expiresAt: Date.now() + 5 * 60_000, version })
+    return version
+  } catch {
+    return null
+  }
+}
+
+function compareStableVersions(left: string, right: string) {
+  const a = left.split('.').map(Number), b = right.split('.').map(Number)
+  return a[0]! - b[0]! || a[1]! - b[1]! || a[2]! - b[2]!
+}
 
 export function pluginStatusApi(request: Request) {
   return run(async () => {
@@ -22,9 +45,25 @@ export function pluginStatusApi(request: Request) {
       if (!expected || request.headers.get('origin') !== expected || !request.headers.get('content-type')?.startsWith('application/json')) return Response.json({ message: '请求来源无效' }, { status: 403, headers })
       const body = await request.json() as { plugin?: unknown; action?: unknown; version?: unknown; integritySha512?: unknown; packageName?: unknown }
       const plugin = pluginCatalog.find(item => item.id === body.plugin)
-      const actions = ['disable','resume','uninstall','install','install_remote'] as const
+      const actions = ['disable','resume','uninstall','install','install_remote','update'] as const
       if (!plugin || !actions.includes(String(body.action) as typeof actions[number])) return Response.json({ message: '插件操作无效' }, { status: 400, headers })
       if (!hasModuleAccess(user, plugin) && !(plugin.id === 'cloneproxy' && can(user, '克隆/代理基础设置', 'admin.telegram.cloneproxy.basic'))) return Response.json({ message: '没有操作权限' }, { status: 403, headers })
+      if (body.action === 'update') {
+        if (!user.roles.includes('超级管理员')) return Response.json({ message: '插件更新只能由超级管理员触发' }, { status: 403, headers })
+        const currentVersion = await loadedBuiltinPluginVersion(plugin.id)
+        if (!currentVersion) return Response.json({ message: '无法读取宿主当前加载的插件版本' }, { status: 503, headers })
+        const latestVersion = await latestNpmVersion(`@tgbotpress/plugin-${plugin.id}`)
+        if (!latestVersion || compareStableVersions(latestVersion, currentVersion) <= 0) return Response.json({ message: '当前插件已是最新版本', latestVersion: latestVersion ?? currentVersion }, { status: 409, headers })
+        try {
+          const staged = await installBuiltinNpmPackageUpdate(plugin.id, latestVersion)
+          const deployment = await redeployLatestRailwayImage()
+          if (!deployment.ok) return Response.json({ message: deployment.message || 'Railway 部署未成功启动', latestVersion }, { status: 502, headers })
+          statusCache = null
+          return Response.json({ ok: true, currentVersion, latestVersion, deployment, staged, message: '已安装插件包并触发 GitHub Actions 最新镜像部署；部署完成后会核对实际加载版本' }, { headers })
+        } catch (error) {
+          return Response.json({ message: error instanceof Error ? error.message : '插件更新部署失败' }, { status: 502, headers })
+        }
+      }
       try {
         let state: string
         const transition = async (action: PluginLifecycleAction) => {
@@ -77,6 +116,12 @@ export function pluginStatusApi(request: Request) {
       if (managedModuleIds.includes(plugin.id as ManagedModuleId)) return { ...plugin, ...await managedPluginStatus(db, plugin.id as ManagedModuleId), queue: null }
       return { ...plugin, state: null, blockers: null, executions: null, queue: null }
     }))
-    const payload = { plugins: plugins.map(plugin => ({ ...plugin, install: installs.find(record => record.plugin_id === plugin.id) ?? null })) }; statusCache = { userId: user.id, expiresAt: Date.now() + 3_000, payload }; return Response.json(payload, { headers })
+    const withVersions = await Promise.all(plugins.map(async plugin => {
+      const install = installs.find(record => record.plugin_id === plugin.id) ?? null
+      const latestVersion = install?.source === 'builtin' ? await latestNpmVersion(install.package_name) : null
+      const loadedVersion = await loadedBuiltinPluginVersion(plugin.id) ?? install?.version ?? null
+      return { ...plugin, install: install ? { ...install, version: loadedVersion ?? install.version } : null, loadedVersion, latestVersion, updateAvailable: Boolean(install?.source === 'builtin' && latestVersion && loadedVersion && compareStableVersions(latestVersion, loadedVersion) > 0) }
+    }))
+    const payload = { plugins: withVersions }; statusCache = { userId: user.id, expiresAt: Date.now() + 3_000, payload }; return Response.json(payload, { headers })
   })
 }

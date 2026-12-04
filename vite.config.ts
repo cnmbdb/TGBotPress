@@ -11,5 +11,5 @@ export default defineConfig({
   server: { host: '0.0.0.0', port: 8083, strictPort: true,
     allowedHosts: process.env.PLATFORM_ORIGIN ? [new URL(process.env.PLATFORM_ORIGIN).hostname] : ['localhost'],
   },
-  plugins: [tailwindcss(), tanstackStart(), nitro(), react()],
+  plugins: [tailwindcss(), tanstackStart(), nitro({ rollupConfig: { external: [/\/node_modules\/@tgbotpress\/plugin-[^/]+(?:\/.*)?$/] } }), react()],
 })

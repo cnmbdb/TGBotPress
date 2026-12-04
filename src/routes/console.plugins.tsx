@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { GitFork, Gem, Gauge, Network, ShoppingBag, Wallet, Zap, Inbox, RefreshCw, MoreHorizontal, Copy, ArrowLeft, CheckCircle2, LayoutGrid } from 'lucide-react'
@@ -24,8 +24,8 @@ const modules = [
   { id: 'cloneproxy', name: '克隆/代理', description: '代理开户、商户和收益', icon: GitFork },
 ] as const
 
-type PluginStatus = { id: string; name: string; state: string | null; install?: { version: string; source: string; status: string; last_error?: string | null } | null; menuRoutes?: string[]; blockers?: number | null; executions?: number | null; queue?: { pending: number; paused: number; processing: number; failed: number } | null }
-type Action = 'disable' | 'resume' | 'uninstall' | 'install' | 'install_remote'
+type PluginStatus = { id: string; name: string; state: string | null; loadedVersion?: string | null; latestVersion?: string | null; updateAvailable?: boolean; install?: { version: string; source: string; status: string; last_error?: string | null } | null; menuRoutes?: string[]; blockers?: number | null; executions?: number | null; queue?: { pending: number; paused: number; processing: number; failed: number } | null }
+type Action = 'disable' | 'resume' | 'uninstall' | 'install' | 'install_remote' | 'update'
 export const Route = createFileRoute('/console/plugins')({ component: PluginsPage })
 
 function PluginsPage() {
@@ -40,13 +40,23 @@ function PluginsPage() {
   const [command, setCommand] = useState('')
   const [copyMessage, setCopyMessage] = useState('')
   const [etsAccessToken, setEtsAccessToken] = useState<string | null>(null)
+  const [updatingPlugin, setUpdatingPlugin] = useState<{id:string;version:string;startedAt:number}|null>(null)
   const client = useQueryClient()
   const listings = useQuery({ queryKey: ['plugin-market'], queryFn: () => api<{ listings: Array<{ id: number; name: string; description: string; npm_package: string; icon_uri: string | null; type: string }> }>('/api/plugin-market'), enabled: tab === 'market', retry: false })
   const me = useQuery({ queryKey: ['me'], queryFn: () => api<AdminUser>('/api/me'), retry: false, staleTime: 60_000 })
-  const statuses = useQuery({ queryKey: ['plugins'], queryFn: () => api<{ plugins: PluginStatus[] }>('/api/plugins'), enabled: !!me.data, retry: false, staleTime: 15_000, refetchInterval: query => query.state.data?.plugins.some(plugin => plugin.state === 'draining') ? 2_000 : false })
+  const statuses = useQuery({ queryKey: ['plugins'], queryFn: () => api<{ plugins: PluginStatus[] }>('/api/plugins'), enabled: !!me.data, retry: false, staleTime: 15_000, refetchInterval: query => query.state.data?.plugins.some(plugin => plugin.state === 'draining') || (updatingPlugin && Date.now()-updatingPlugin.startedAt < 10*60_000) ? 2_000 : false })
+  useEffect(() => {
+    if (!updatingPlugin) return
+    const plugin = statuses.data?.plugins.find(item => item.id === updatingPlugin.id)
+    if (plugin && plugin.loadedVersion === updatingPlugin.version) setUpdatingPlugin(null)
+  }, [updatingPlugin, statuses.data])
   const lifecycle = useMutation({
-    mutationFn: (payload: { plugin: string; action: Action; version?: string; integritySha512?: string; packageName?: string }) => api('/api/plugins', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
-    onSuccess: async () => {
+    mutationFn: (payload: { plugin: string; action: Action; version?: string; latestVersion?: string | null; integritySha512?: string; packageName?: string }) => api('/api/plugins', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
+    onSuccess: async (_result, variables) => {
+      if (variables.action === 'update') {
+        const latestVersion = variables.latestVersion
+        if (latestVersion) setUpdatingPlugin({id:variables.plugin,version:latestVersion,startedAt:Date.now()})
+      }
       await Promise.all([
         client.invalidateQueries({ queryKey: ['plugins'] }),
         client.invalidateQueries({ queryKey: ['telegram-config'] }),
@@ -71,7 +81,7 @@ function PluginsPage() {
         const canManage = me.data!.roles.includes('超级管理员') || !!status?.menuRoutes?.some(route => navItems.some(nav => nav.id === route))
         const link = item.id === 'groups' ? <Link to="/console/moderation" className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">打开群管中心</Link> : item.id === 'cloneproxy' ? <Link to="/console/cloneproxy-basic" className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">打开管理页</Link> : null
         return <section key={item.id} className="relative flex min-h-40 flex-col rounded-xl border bg-card p-4 shadow-sm">
-          <div className="flex items-start"><div className="rounded-lg bg-muted p-2"><Icon className="size-4" /></div></div>
+          <div className="flex items-start justify-between"><div className="rounded-lg bg-muted p-2"><Icon className="size-4" /></div><div className="flex items-center gap-2">{status?.loadedVersion && <span className="rounded-full border px-2 py-1 font-mono text-[10px] text-muted-foreground">v{status.loadedVersion}</span>}{status?.updateAvailable && <Button size="sm" className="h-7 px-2.5 text-[11px]" disabled={!canManage || lifecycle.isPending || updatingPlugin?.id===item.id} onClick={() => lifecycle.mutate({plugin:item.id,action:'update',latestVersion:status.latestVersion??undefined})}><span className="mr-1.5 size-2 rounded-full bg-emerald-300 animate-pulse"/>{updatingPlugin?.id===item.id?'部署中':`更新至 v${status.latestVersion}`}</Button>}</div></div>
           <h2 className="mt-3 text-sm font-semibold">{item.name}</h2><p className="mt-1 flex-1 text-xs text-muted-foreground">{item.description}</p>{status?.install && <p className="mt-2 text-[11px] text-muted-foreground">版本 {status.install.version} · {status.install.source === 'builtin' ? '内置包' : 'GitHub Packages'} · {status.install.status === 'installed' ? '已安装' : status.install.status}{status.install.status === 'failed' && status.install.last_error ? ` · 安装失败：${status.install.last_error}` : ''}</p>}
           {status?.queue && <p className="mt-3 text-xs text-muted-foreground">待处理 {status.queue.pending} · 暂停 {status.queue.paused} · 执行中 {status.queue.processing} · 失败 {status.queue.failed}</p>}
           <div className="mt-4 flex min-h-8 items-center gap-3 pr-14">{link}<div className="absolute bottom-4 right-4">
