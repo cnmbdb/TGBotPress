@@ -46,9 +46,9 @@ export async function changeManagedPlugin(pool: Db, pluginId: ManagedModuleId, a
     const current = row.rows[0]?.state ?? 'active'
     const manifest=pluginCatalog.find(plugin=>plugin.id===pluginId)
     if(action==='install') for(const dependency of manifest?.dependencies??[]){const dep=await client.query<{state:string}>('SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id=$1',[dependency]);if(dep.rows[0]?.state!=='active')throw new Error('plugin_dependency_unavailable:'+dependency)}
-    if(action==='disable'||action==='uninstall'){
+    if(action==='uninstall'){
       const dependentIds=pluginCatalog.filter(plugin=>(plugin.dependencies as readonly string[]).includes(pluginId)).map(plugin=>plugin.id)
-      if(dependentIds.length){const requiredState=action==='disable'?'active':'uninstalled';const comparator=action==='disable'?'=':'<> ';const dependent=await client.query<{plugin_id:string}>(`SELECT plugin_id FROM t_platform_plugin_lifecycle WHERE plugin_id=ANY($1::text[]) AND state${comparator}$2 LIMIT 1`,[dependentIds,requiredState]);if(dependent.rowCount)throw new Error('plugin_has_dependents:'+dependent.rows[0].plugin_id)}
+      if(dependentIds.length){const dependent=await client.query<{plugin_id:string}>("SELECT plugin_id FROM t_platform_plugin_lifecycle WHERE plugin_id=ANY($1::text[]) AND state<>'uninstalled' LIMIT 1",[dependentIds]);if(dependent.rowCount)throw new Error('plugin_has_dependents:'+dependent.rows[0].plugin_id)}
     }
     let next: PluginLifecycleState
     if (action === 'disable') {
