@@ -1,6 +1,6 @@
 {
   "name": "@tgbotpress/plugin-transit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "publishConfig": {
     "registry": "https://registry.npmjs.org"
@@ -26,6 +26,10 @@
       "types": "./src/private-key.d.ts",
       "import": "./src/private-key.js"
     },
+    "./readiness": {
+      "types": "./src/readiness.d.ts",
+      "import": "./src/readiness.js"
+    },
     "./rates.js": {
       "types": "./src/rates.d.ts",
       "import": "./src/rates.js"
@@ -41,6 +45,10 @@
     "./private-key.js": {
       "types": "./src/private-key.d.ts",
       "import": "./src/private-key.js"
+    },
+    "./readiness.js": {
+      "types": "./src/readiness.d.ts",
+      "import": "./src/readiness.js"
     }
   },
   "files": [
