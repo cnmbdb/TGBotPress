@@ -17,6 +17,7 @@ import { registeredCloneProxy as cloneProxyPlugin } from '../plugins/registry.se
 const { handleToken: handleCloneProxyTokenUpdate, handleUpdate: handleTelegramCloneProxyUpdate, claimPredicate: telegramCloneProxyClaimPredicate } = cloneProxyPlugin.telegram
 import { handleTelegramPremiumPackageCallback, handleTelegramPremiumUsernameReply, premiumPackageCallbackClaimPredicate, premiumUsernameReplyClaimPredicate } from './telegram-premium-purchases.server'
 import { DISABLED_SECRET_COMMAND_REPLY, DISABLED_SECRET_COMMAND_PREFIXES, isDisabledSensitiveTelegramCommand } from './telegram-disabled-secret-commands.server'
+import { createTelegramLatencyReporter, type TelegramLatencyOutcome } from './telegram-latency.server'
 
 type Database = Pick<Pool, 'query'>
 type Message = Record<string, any> & { message_id: number | string; chat: { id: number | string; type: string }; from?: { id?: number | string; username?: string; first_name?: string; last_name?: string; is_bot?: boolean } }
@@ -24,6 +25,23 @@ type CallbackQuery = { id?: number | string; data?: string; from?: { id?: number
 type Update = { rid: number; bot_rid: number; received_at: Date | string; update_body: { update_id?: number; message?: Message; edited_message?: Message; callback_query?: CallbackQuery } }
 type Config = { bot_token: string | null; bot_username: string | null; bot_admin_username: string | null; support_enabled: boolean; support_captcha_enabled: boolean; support_verified_minutes: number; ad_score_threshold: number; ad_keywords: string | null }
 type Tg = { ok?: boolean; description?: string; result?: { message_id?: number } }
+type ActiveUpdateLatency = { botRid: number; updateTypes: string[]; receivedAtMs: number; claimedAtMs: number; handlerStartedAt: number }
+const activeUpdateLatencies = new Map<number, ActiveUpdateLatency>()
+const updateLatencyReporter = createTelegramLatencyReporter({ emit: summary => console.info(JSON.stringify(summary)) })
+const updateLatencyFlushTimer = setInterval(() => updateLatencyReporter.flush(), 60_000)
+updateLatencyFlushTimer.unref?.()
+function finishUpdateLatency(rid: number, outcome: TelegramLatencyOutcome) {
+  const active = activeUpdateLatencies.get(rid)
+  if (!active) return
+  activeUpdateLatencies.delete(rid)
+  updateLatencyReporter.record({
+    botRid: active.botRid,
+    updateTypes: active.updateTypes,
+    queueMs: Math.max(0, active.claimedAtMs - active.receivedAtMs),
+    handlerMs: Math.max(0, performance.now() - active.handlerStartedAt),
+    outcome,
+  })
+}
 const textOf = (m: Message) => String(m.text ?? m.caption ?? '').trim()
 const preview = (m: Message) => [m.text, m.caption].filter((v): v is string => typeof v === 'string').join(' ').slice(0, 450)
 function privateMessage(update: Update['update_body']) {
@@ -442,10 +460,24 @@ async function rejectDisabledPluginUpdate(pool: Database, fetcher: typeof fetch,
 
 async function tg(fetcher: typeof fetch, token: string, method: string, payload: Record<string, unknown>): Promise<Tg> {
   if (process.env.PLATFORM_TELEGRAM_ACTIONS !== 'true' || !/^\d{5,20}:[A-Za-z0-9_-]{20,100}$/.test(token)) return { ok: false }
+  const startedAt = performance.now()
   try {
     const r = await fetcher('https://api.telegram.org/bot' + token + '/' + method, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(12_000) })
-    return await r.json() as Tg
-  } catch { return { ok: false } }
+    const result = await r.json() as Tg
+    const elapsedMs = Math.round((performance.now() - startedAt) * 10) / 10
+    if (elapsedMs >= 500) {
+      const active = activeUpdateLatencies.size === 1 ? activeUpdateLatencies.values().next().value as ActiveUpdateLatency | undefined : undefined
+      console.info(JSON.stringify({ event: 'telegram_api_slow', botRid: active?.botRid, method, httpStatus: r.status, elapsedMs, ok: result.ok === true }))
+    }
+    return result
+  } catch (error) {
+    const elapsedMs = Math.round((performance.now() - startedAt) * 10) / 10
+    if (elapsedMs >= 500) {
+      const active = activeUpdateLatencies.size === 1 ? activeUpdateLatencies.values().next().value as ActiveUpdateLatency | undefined : undefined
+      console.info(JSON.stringify({ event: 'telegram_api_slow', botRid: active?.botRid, method, elapsedMs, failureType: error instanceof Error ? error.name : 'unknown' }))
+    }
+    return { ok: false }
+  }
 }
 async function configFor(pool: Database, rid: number) {
   const r = await pool.query<Config>('SELECT b.bot_token,b.bot_username,b.bot_admin_username,c.support_enabled,c.support_captcha_enabled,c.support_verified_minutes,c.ad_score_threshold,c.ad_keywords FROM t_telegram_bot b JOIN t_telegram_bot_moderation_config c ON c.bot_rid=b.rid WHERE b.rid=$1', [rid])
@@ -1287,6 +1319,7 @@ async function processedMonitorWalletComment(pool: Database, updateRid: number, 
     await client.query("DELETE FROM t_platform_telegram_conversation_state WHERE bot_rid=(SELECT bot_rid FROM t_platform_telegram_update WHERE rid=$1) AND chat_id=$2 AND user_id=$3 AND state='monitor_update_comment' AND prompt_message_id=$4", [updateRid, state.chatId, state.userId, state.promptMessageId])
     await client.query("UPDATE t_platform_telegram_update SET status='processed',processed_at=now(),lease_owner=NULL,lease_until=NULL,last_error_code=NULL WHERE rid=$1 AND status='processing' AND lease_owner=$2", [updateRid, owner])
     await client.query('COMMIT')
+    finishUpdateLatency(updateRid, 'processed')
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined)
     throw error
@@ -3185,14 +3218,17 @@ const pluginUpdateLeases=new Map<number,{pluginId:ManagedModuleId;owner:string}>
 async function releasePluginUpdateLease(pool:Database,rid:number){const lease=pluginUpdateLeases.get(rid);if(!lease)return;pluginUpdateLeases.delete(rid);await releaseManagedPluginUpdate(pool,lease.pluginId,rid,lease.owner).catch(()=>undefined)}
 async function processed(pool: Database, rid: number, owner: string) {
   await pool.query("UPDATE t_platform_telegram_update SET status='processed',processed_at=now(),lease_owner=NULL,lease_until=NULL,last_error_code=NULL WHERE rid=$1 AND status='processing' AND lease_owner=$2", [rid, owner])
+  finishUpdateLatency(rid, 'processed')
   await releasePluginUpdateLease(pool,rid)
 }
 async function defer(pool: Database, rid: number, owner: string) {
   await pool.query("UPDATE t_platform_telegram_update SET status='pending',next_attempt_at=now()+interval '1 minute',lease_owner=NULL,lease_until=NULL,last_error_code=NULL WHERE rid=$1 AND status='processing' AND lease_owner=$2", [rid, owner])
+  finishUpdateLatency(rid, 'deferred')
   await releasePluginUpdateLease(pool,rid)
 }
 async function failed(pool: Database, rid: number, owner: string) {
   await pool.query("UPDATE t_platform_telegram_update SET status='failed',next_attempt_at=now()+LEAST(interval '5 minutes',interval '2 seconds'*power(2,LEAST(attempts,7))),lease_owner=NULL,lease_until=NULL,last_error_code='support_update_failed' WHERE rid=$1 AND status='processing' AND lease_owner=$2", [rid, owner])
+  finishUpdateLatency(rid, 'failed')
   await releasePluginUpdateLease(pool,rid)
 }
 export async function syncTelegramSupportUpdates(options: { pool?: Database; fetcher?: typeof fetch; enabled?: boolean; shouldContinue?: () => boolean; logger?: Pick<Console,'error'>; batchSize?: number; lifecycleEnabled?: boolean } = {}) {
@@ -3204,6 +3240,13 @@ export async function syncTelegramSupportUpdates(options: { pool?: Database; fet
     const updates = await claim(pool, owner, Math.min(100, Math.max(1, options.batchSize ?? 20)))
     for (const item of updates) {
       if (!keepGoing()) break
+      activeUpdateLatencies.set(item.rid, {
+        botRid: item.bot_rid,
+        updateTypes: Object.keys(item.update_body).filter(type => type !== 'update_id').sort(),
+        receivedAtMs: new Date(item.received_at).getTime(),
+        claimedAtMs: Date.now(),
+        handlerStartedAt: performance.now(),
+      })
       try {
         const disabledSecretMessage = item.update_body.message ?? item.update_body.edited_message
         const disabledSecretCallback = item.update_body.callback_query
