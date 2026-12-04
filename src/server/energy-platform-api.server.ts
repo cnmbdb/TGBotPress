@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { can, identity, run, type Identity } from './api.server'
 import { db } from './db.server'
 import { BotServiceError } from './bot-service.server'
-import { encryptPlatformSecret } from './platform-secrets.server'
+import { decryptPlatformSecret, encryptPlatformSecret } from './platform-secrets.server'
+import { createNlApiRechargeRequest, NL_API_DEFAULT_BASE_URL, NL_API_ENDPOINTS } from '@tgbotpress/plugin-energy/nl-api'
 
 const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }
 const base = 'admin.energy.platform'
@@ -17,13 +18,15 @@ function badOrigin(request: Request) {
   return null
 }
 function parseBaseUrl() {
-  const target = new URL(process.env.NL_API_BASE_URL || 'https://tgnl-home.hfz.pw')
+  const target = new URL(process.env.NL_API_BASE_URL || NL_API_DEFAULT_BASE_URL)
   if (target.protocol !== 'https:' || target.username || target.password || target.search || target.hash) throw new BotServiceError(503, 'NL-API 地址配置无效')
   return target.toString().replace(/\/$/, '')
 }
 async function readResponse(response: Response) {
   const value = await response.json().catch(() => null) as any
-  if (!response.ok || !value || typeof value !== 'object') throw new BotServiceError(502, 'NL-API 暂时不可用')
+  if (!value || typeof value !== 'object') throw new BotServiceError(502, 'NL-API 返回无效响应')
+  if (response.status === 401) throw new BotServiceError(400, 'NL-API 用户名或密钥无效，或 API 用户已停用')
+  if (!response.ok) throw new BotServiceError(502, String(value.error || 'NL-API 暂时不可用'))
   return value
 }
 const fields = {
@@ -46,12 +49,16 @@ export function energyPlatformApi(request: Request) {
       if (url.searchParams.get('action') === 'recharge-history') {
         if (!permitted(user, '修改能量平台', 'nlapi_recharge')) return Response.json({ message: '没有操作权限' }, { status: 403, headers })
         const rid = id.parse(url.searchParams.get('rid'))
-        const result = await db.query('SELECT platform_name,platform_uid FROM t_energy_platform WHERE rid=$1', [rid])
+        const result = await db.query('SELECT platform_name,platform_uid,platform_apikey FROM t_energy_platform WHERE rid=$1', [rid])
         if (!result.rowCount) return Response.json({ message: '能量平台不存在' }, { status: 404, headers })
         if (Number(result.rows[0].platform_name) !== 7 || !result.rows[0].platform_uid) return Response.json({ message: '仅配置了 API 用户名的 NL-API 平台支持查询' }, { status: 400, headers })
-        const target = new URL('/api/api-recharge-orders', parseBaseUrl())
-        target.searchParams.set('apiUsername', result.rows[0].platform_uid)
-        const response = await fetch(target, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10_000), redirect: 'error' })
+        if (!result.rows[0].platform_apikey) return Response.json({ message: '请先配置 NL-API 密钥' }, { status: 400, headers })
+        const target = new URL(NL_API_ENDPOINTS.rechargeOrders, parseBaseUrl())
+        const response = await fetch(target, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(createNlApiRechargeRequest('history', result.rows[0].platform_uid, decryptPlatformSecret(result.rows[0].platform_apikey))),
+          signal: AbortSignal.timeout(10_000), redirect: 'error',
+        })
         const payload = await readResponse(response)
         if (!payload.success || !Array.isArray(payload.data)) throw new BotServiceError(502, 'NL-API 充值记录返回异常')
         const orders = payload.data.slice(0, 10).map((item: any) => ({ order_id: String(item.id || ''), amount_trx: Number(item.amount_trx || 0), status: String(item.status || 'unknown'), status_text: ({ pending: '进行中', paid: '已成功', expired: '已过期', cancelled: '已取消' } as Record<string, string>)[item.status] || '未知', created_at: String(item.created_at || ''), expires_at: String(item.expires_at || ''), paid_at: item.paid_at || null }))
@@ -73,10 +80,15 @@ export function energyPlatformApi(request: Request) {
     if (!permitted(user, permission[0], permission[1])) return Response.json({ message: '没有操作权限' }, { status: 403, headers })
     if (operation === 'nlapi-recharge') {
       const input = z.object({ action: z.literal('nlapi-recharge'), rid: id, amount: z.coerce.number().int().min(1).max(1_000_000) }).strict().parse(body)
-      const result = await db.query('SELECT platform_name,platform_uid FROM t_energy_platform WHERE rid=$1', [input.rid])
+      const result = await db.query('SELECT platform_name,platform_uid,platform_apikey FROM t_energy_platform WHERE rid=$1', [input.rid])
       if (!result.rowCount || Number(result.rows[0].platform_name) !== 7 || !result.rows[0].platform_uid) return Response.json({ message: 'NL-API 平台不存在或未配置用户名' }, { status: 400, headers })
-      const target = new URL('/api/api-recharge-orders', parseBaseUrl())
-      const response = await fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ apiUsername: result.rows[0].platform_uid, paymentAddress: 'TJdtCWfm4iaqcQVMJchrobkbP5Y9yqNpPf', amountTrx: input.amount, telegramChatId: null, telegramMessageId: null }), signal: AbortSignal.timeout(15_000), redirect: 'error' })
+      if (!result.rows[0].platform_apikey) return Response.json({ message: '请先配置 NL-API 密钥' }, { status: 400, headers })
+      const target = new URL(NL_API_ENDPOINTS.rechargeOrders, parseBaseUrl())
+      const response = await fetch(target, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(createNlApiRechargeRequest('create', result.rows[0].platform_uid, decryptPlatformSecret(result.rows[0].platform_apikey), input.amount)),
+        signal: AbortSignal.timeout(15_000), redirect: 'error',
+      })
       const payload = await readResponse(response)
       if (!payload.success || !payload.data) throw new BotServiceError(502, String(payload.error || 'NL-API 充值下单失败'))
       const data = payload.data
