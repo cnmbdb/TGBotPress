@@ -28,8 +28,13 @@ test('startup links the persisted npm package version used by plugin imports', a
     await activateBuiltinPackageOverrides()
     const resolved = await readFile(join(process.cwd(), 'node_modules/@tgbotpress/plugin-transit/package.json'), 'utf8')
     assert.equal(JSON.parse(resolved).version, '0.1.1')
+    const bundled = await readFile(join(originalPackage, 'package.json'), 'utf8')
+    assert.equal(JSON.parse(bundled).version, '0.1.0')
     const runtime = await import(`${pathToFileURL(join(process.cwd(), 'node_modules/@tgbotpress/plugin-transit/src/index.js')).href}?test=1`)
     assert.equal(runtime.manifest.version, '0.1.1')
+    await activateBuiltinPackageOverrides()
+    const resolvedAgain = await readFile(join(process.cwd(), 'node_modules/@tgbotpress/plugin-transit/package.json'), 'utf8')
+    assert.equal(JSON.parse(resolvedAgain).version, '0.1.1')
   } finally {
     process.chdir(previousCwd)
     if (previousPluginDir === undefined) delete process.env.PLATFORM_PLUGIN_DIR
