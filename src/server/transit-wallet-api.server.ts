@@ -1,10 +1,11 @@
-import { constants, createPublicKey, publicEncrypt, type KeyObject } from 'node:crypto'
+import { createPublicKey, type KeyObject } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { can, identity, run } from './api.server'
 import { db } from './db.server'
 import { encryptPrivateKey } from '@tgbotpress/plugin-transit/private-key.js'
 import { timestamp } from '@tgbotpress/plugin-transit/units.js'
+import { transitWalletRuntimeStatusFromEnv } from './transit-wallet-readiness.server'
 
 const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }
 const id = z.coerce.number().int().positive().max(2_147_483_647)
@@ -58,7 +59,7 @@ export function transitWalletApi(request: Request) {
       const url = new URL(request.url)
       if (url.searchParams.get('action') === 'options') {
         const bots = await db.query(`SELECT rid, bot_firstname, bot_username FROM t_telegram_bot ORDER BY rid DESC`)
-        return Response.json({ bots: bots.rows }, { headers })
+        return Response.json({ bots: bots.rows, ...transitWalletRuntimeStatusFromEnv() }, { headers })
       }
       const input = z.object({
         page: z.coerce.number().int().min(1).max(1_000_000).default(1),
