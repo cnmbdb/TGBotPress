@@ -137,8 +137,8 @@ function decryptPlatformCookie(value) {
             : { key, padding: constants.RSA_PKCS1_PADDING }, encrypted.subarray(offset, offset + bytes)));
     return Buffer.concat(chunks).toString('utf8');
 }
-async function searchFragmentRecipient(fetcher, pkg, username) {
-    const cookie = decryptPlatformCookie(pkg.platform_cookie);
+async function searchFragmentRecipient(fetcher, pkg, username, decryptSecret) {
+    const cookie = decryptSecret ? decryptSecret(pkg.platform_cookie) : decryptPlatformCookie(pkg.platform_cookie);
     const url = new URL('https://fragment.com/api');
     url.searchParams.set('hash', String(pkg.platform_hash ?? ''));
     const form = new URLSearchParams({ query: username, months: String(pkg.package_month), method: 'searchPremiumGiftRecipient' });
@@ -181,7 +181,7 @@ function packageKeyboard(packages) {
     }
     return { inline_keyboard: rows };
 }
-export async function handleTelegramPremiumPackageCallback(pool, fetcher, botRid, update) {
+export async function handleTelegramPremiumPackageCallback(pool, fetcher, botRid, update, decryptSecret) {
     const selected = callbackSelection(update);
     if (!selected)
         return false;
@@ -343,7 +343,7 @@ function uniqueRandomPrice(base) {
     }
     return offsets.map(offset => priceText(base + BigInt(offset)));
 }
-export async function handleTelegramPremiumUsernameReply(pool, fetcher, botRid, updateRid, message) {
+export async function handleTelegramPremiumUsernameReply(pool, fetcher, botRid, updateRid, message, decryptSecret) {
     const selected = premiumMessage(message);
     if (!selected)
         return false;
@@ -417,7 +417,7 @@ export async function handleTelegramPremiumUsernameReply(pool, fetcher, botRid, 
             return true;
         }
         try {
-            fragment = await searchFragmentRecipient(fetcher, packageData, selected.username);
+            fragment = await searchFragmentRecipient(fetcher, packageData, selected.username, decryptSecret);
             premiumName = fragment.displayName;
         }
         catch (error) {
@@ -616,8 +616,8 @@ export async function handlePremiumChooseAgainCallback(pool, fetcher, botRid, up
         throw new Error('PREMIUM_CHOOSE_AGAIN_ALERT_FAILED');
     return true;
 }
-export async function handlePremiumTelegramCallback(pool, fetcher, botRid, update) {
-    if (await handleTelegramPremiumPackageCallback(pool, fetcher, botRid, update))
+export async function handlePremiumTelegramCallback(pool, fetcher, botRid, update, decryptSecret) {
+    if (await handleTelegramPremiumPackageCallback(pool, fetcher, botRid, update, decryptSecret))
         return true;
     if (await handlePremiumWalletPayCallback(pool, fetcher, botRid, update))
         return true;

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { constants, generateKeyPairSync, publicEncrypt } from 'node:crypto'
+import { decryptPlatformSecret, encryptPlatformSecret } from './platform-secrets.server'
 import {
   handleTelegramPremiumPackageCallback,
   handleTelegramPremiumUsernameReply,
@@ -105,10 +105,8 @@ test('premium package callback stores a short-lived username prompt and sends ac
 })
 
 test('premium username reply validates Fragment recipient, persists a 15 minute order once, and replies with payment details', async () => {
-  const pair = generateKeyPairSync('rsa', { modulusLength: 2048 })
-  const encryptedCookie = publicEncrypt({ key: pair.publicKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha1' }, Buffer.from('fragment-session=fixture')).toString('base64url')
-  const privatePem = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
-  const restore = envScope({ PLATFORM_TELEGRAM_ACTIONS: 'true', TRON_RSA_PRIVATE_KEY: privatePem, TRON_RSA_PRIVATE_KEY_PATH: undefined })
+  const restore = envScope({ PLATFORM_TELEGRAM_ACTIONS: 'true', APP_KEY: 'premium-test-app-key-that-is-at-least-32-bytes', TRON_RSA_PUBLIC_KEY: undefined, TRON_RSA_PUBLIC_KEY_PATH: undefined, TRON_RSA_PRIVATE_KEY: undefined, TRON_RSA_PRIVATE_KEY_PATH: undefined })
+  const encryptedCookie = encryptPlatformSecret('fragment-session=fixture', 'premium-platform-secret')
   const requests: Array<{ url: string; payload: any }> = []
   const savedPurchase = {
     update_rid: 444, bot_rid: botRid, chat_id: buyerId, premium_tg_username: username, premium_name: 'Alice & Bob',
@@ -122,7 +120,7 @@ test('premium username reply validates Fragment recipient, persists a 15 minute 
     if (sql.includes('FROM t_platform_telegram_premium_purchase') && sql.endsWith('LIMIT 1')) return rows()
     if (sql.includes("state='premium_purchase_username'") && !sql.includes('FOR UPDATE')) return rows({ context: session })
     if (sql.startsWith('SELECT rid FROM t_premium_platform_order')) return rows()
-    if (sql.startsWith('SELECT p.rid,p.premium_platform_rid')) return rows(packageRow('v2:' + encryptedCookie))
+    if (sql.startsWith('SELECT p.rid,p.premium_platform_rid')) return rows(packageRow(encryptedCookie))
     if (sql.startsWith('INSERT INTO t_platform_telegram_premium_purchase')) {
       createdPurchase = { ...savedPurchase, order_rid: Number(params[5]), need_pay_usdt: String(params[8]) }
       purchaseInserted = true
@@ -148,7 +146,7 @@ test('premium username reply validates Fragment recipient, persists a 15 minute 
   const fetcher = telegramFetcher(requests)
   const message = { message_id: 123, chat: { id: 55, type: 'private' }, from: { id: 55, username: 'buyer' }, text: username }
   try {
-    const handled = await handleTelegramPremiumUsernameReply(pool as never, fetcher, botRid, 444, message)
+    const handled = await handleTelegramPremiumUsernameReply(pool as never, fetcher, botRid, 444, message, value => value ? decryptPlatformSecret(value, 'premium-platform-secret') : '')
     assert.equal(handled, true)
     const fragmentCall = requests.find(x => x.url.startsWith('https://fragment.com/api'))
     assert.ok(fragmentCall)
@@ -193,5 +191,50 @@ test('premium purchase replay does not call Fragment or create another order aft
     assert.equal(await handleTelegramPremiumUsernameReply(pool as never, telegramFetcher(requests), botRid, 444, message), true)
     assert.equal(requests.length, 0)
     assert.equal(pool.statements.filter(x => x.sql.startsWith('INSERT INTO t_premium_platform_order')).length, 0)
+  } finally { restore() }
+})
+
+test('Telegram Stars purchase resolves numeric user IDs and creates a Stars fulfillment order', async () => {
+  const restore = envScope({ PLATFORM_TELEGRAM_ACTIONS: 'true' })
+  const requests: Array<{ url: string; payload: any }> = []
+  const starsPackage = { ...packageRow(''), platform_name: 3, package_month: 3 }
+  const savedPurchase = {
+    update_rid: 444, bot_rid: botRid, chat_id: buyerId, premium_tg_username: 'TGID 123456789', premium_name: 'Star Target',
+    order_rid: 812, package_name: 'Premium 12 months', premium_package_month: 3, fulfillment_method: 'telegram_stars',
+    need_pay_stars: 1000, premium_tg_user_id: '123456789', need_pay_usdt: '10.0100', receive_wallet: 'TReceiveWalletFixture',
+    created_at: '2030-01-01 12:00:00', expire_time: '2030-01-01 12:15:00', notification_sent: false,
+  }
+  let purchaseInserted = false
+  const dbRespond: Responder = (sql) => {
+    if (sql === 'SELECT bot_token FROM t_telegram_bot WHERE rid=$1') return rows({ bot_token: token })
+    if (sql.includes('FROM t_platform_telegram_premium_purchase') && sql.endsWith('LIMIT 1')) return rows()
+    if (sql.includes("state='premium_purchase_username'") && !sql.includes('FOR UPDATE')) return rows({ context: session })
+    if (sql.startsWith('SELECT rid FROM t_premium_platform_order')) return rows()
+    if (sql.startsWith('SELECT p.rid,p.premium_platform_rid')) return rows(starsPackage)
+    if (sql.startsWith('SELECT tg_username,tg_nickname')) return rows({ tg_username: null, tg_nickname: 'Star Target' })
+    return rows()
+  }
+  const clientRespond: Responder = (sql, params) => {
+    if (sql === 'BEGIN' || sql === 'COMMIT') return rows()
+    if (sql.includes("state='premium_purchase_username'") && sql.includes('FOR UPDATE')) return rows({ context: session })
+    if (sql.startsWith('SELECT rid FROM t_premium_platform_order')) return rows()
+    if (sql.startsWith('SELECT 1 FROM t_premium_platform_order')) return rows()
+    if (sql.startsWith('INSERT INTO t_premium_platform_order')) return rows({ rid: 812, expire_time: savedPurchase.expire_time })
+    if (sql.startsWith('INSERT INTO t_platform_telegram_premium_purchase')) { purchaseInserted = true; return rows(savedPurchase) }
+    if (sql.includes('FROM t_platform_telegram_premium_purchase') && sql.includes('FOR UPDATE')) return purchaseInserted ? rows(savedPurchase) : rows()
+    return rows()
+  }
+  const pool = new FakePool(dbRespond, clientRespond)
+  const message = { message_id: 123, chat: { id: 55, type: 'private' }, from: { id: 55, username: 'buyer' }, text: '123456789' }
+  try {
+    const handled = await handleTelegramPremiumUsernameReply(pool as never, telegramFetcher(requests), botRid, 444, message)
+    assert.equal(handled, true)
+    assert.equal(requests.some(request => request.url.startsWith('https://fragment.com/api')), false)
+    const order = pool.statements.find(entry => entry.sql.startsWith('INSERT INTO t_premium_platform_order'))
+    assert.ok(order)
+    assert.equal(order.params[9], 'telegram_stars')
+    assert.equal(order.params[10], 1000)
+    assert.equal(order.params[11], '123456789')
+    assert.ok(requests.some(request => request.url.endsWith('/sendMessage') && request.payload.text.includes('Telegram Stars 官方接口')))
   } finally { restore() }
 })

@@ -32,6 +32,7 @@ import { PremiumAdminProvider, PremiumPlatformsPage, PremiumPackagesPage, Premiu
 - `./server` 的 `createPremiumModuleRuntime` 可在一个 Node 宿主 adapter 中组合管理 API、任务和 Telegram 更新处理器。
 - `./admin-pages` 提供四个会员后台页面；宿主通过 `PremiumAdminProvider` 注入 API client、后台 shell 和基础 UI 组件，页面主体随 npm 包发布。
 - Telegram 购买入口接收数据库连接和 Telegram fetcher；履约函数还接收平台密钥解密器、TON 预检和签名付款函数。npm 包不携带密钥或宿主数据库连接。
+- 使用 Fragment 的购买回调时，宿主应把 `decryptSecret` 作为 `handleTelegramPremiumPackageCallback` / `handleTelegramPremiumUsernameReply` 的最后一个参数传入；这样 RSA v2 和宿主加密的 v3 凭据都能由同一个宿主密钥适配器读取。
 - Telegram Stars 履约按 3/6/12 个月固定消耗 1000/1500/2500 Stars；购买者仍按套餐配置支付 USDT，Stars 不替代订单收款。目标需要数值 Telegram 用户 ID，可从机器人已记录的用户名解析，或由购买者直接提交 ID。余额不足时已收款订单进入等待状态，机器人补充 Stars 后自动重试；外部调用结果不确定时订单进入人工核对，避免重复赠送。
 
 ## 宿主职责
@@ -82,8 +83,8 @@ export function PremiumPlatformsRoute() {
 
 ## 开发约定
 
-业务 TypeScript 源文件位于 `src/*.source.ts`，页面源文件位于 `src/admin-pages.*.tsx`。运行 `npm run build` 会生成包导出的 ESM `*.js` 和类型声明 `*.d.ts`；运行 `npm run typecheck` 检查包内源文件。发布工作流执行这两个命令后再打包。宿主适配器应继续注入所有涉及密钥、数据库、API key 和支付的能力。
+业务 TypeScript 源文件位于 `src/*.source.ts`，页面源文件位于 `src/admin-pages.*.tsx`。运行 `npm run build` 会生成包导出的 ESM `*.js` 和类型声明 `*.d.ts`；运行 `npm run typecheck` 检查包内源文件；`npm test` 验证 Stars 履约和暂停恢复边界。发布工作流会运行这些检查后再打包。宿主适配器应继续注入所有涉及密钥、数据库、API key 和支付的能力。
 
 ## 发布
 
-发布前先更新 `package.json` 的版本号，并将代码合并到 `main`。随后从 `main` 为该版本创建并推送标签，例如 `plugin-premium-v0.1.0`。GitHub Actions 会校验标签版本和提交是否包含在 `main`，再使用仓库 Secret `NPM_TOKEN` 发布到 npm。手动运行发布 workflow 也只能从 `main` 触发，并且需要显式把 `publish` 确认为 `true`。
+发布前先同步更新 `package.json` 与 `src/index.js` 中的 manifest 版本，并将代码合并到 `main`。随后从 `main` 为该版本创建并推送标签，例如 `plugin-premium-v0.1.1`。GitHub Actions 会构建、类型检查、运行测试、检查 npm 包内容，校验标签版本和提交是否包含在 `main`，再使用仓库 Secret `NPM_TOKEN` 发布到 npm。手动运行发布 workflow 也只能从 `main` 触发，并且需要显式把 `publish` 确认为 `true`。

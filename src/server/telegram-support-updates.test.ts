@@ -2457,16 +2457,20 @@ test('premium username replies are claimable only in an active private session a
   process.env.PLATFORM_TELEGRAM_ACTIONS = 'true'
   try {
     const update = { message: { message_id: 91, chat: { id: 55, type: 'private' }, from: { id: 55 }, text: '@target_user' } }
+  const numericId = { message: { message_id: 93, chat: { id: 55, type: 'private' }, from: { id: 55 }, text: '123456789' } }
   const edited = { edited_message: { message_id: 92, chat: { id: 55, type: 'private' }, from: { id: 55 }, text: '@target_user' } }
   const statements: string[] = []
   const pool = { query: async (sql: string) => {
     statements.push(sql)
-    return { rows: [{ claimable: statements.length === 2 }], rowCount: 1 }
+    return { rows: [{ claimable: statements.length % 2 === 0 }], rowCount: 1 }
   } }
   assert.equal(await telegramSupportUpdateClaimable(pool as never, 7, update), true)
   const regularSql = statements.at(-1) ?? ''
   assert.ok(regularSql.includes("s.state='premium_purchase_username' AND s.expires_at>now()"))
   assert.ok(regularSql.includes("u.update_body ? 'message'"))
+  assert.equal(await telegramSupportUpdateClaimable(pool as never, 7, numericId), true)
+  const numericSql = statements.at(-1) ?? ''
+  assert.ok(numericSql.includes("trim(COALESCE(u.update_body #>> '{message,text}','')) ~ '^[0-9]{1,16}$'"))
   assert.equal(await telegramSupportUpdateClaimable(pool as never, 7, edited), false)
   const editedSql = statements.at(-1) ?? ''
   assert.ok(editedSql.includes("u.update_body ? 'edited_message'"))

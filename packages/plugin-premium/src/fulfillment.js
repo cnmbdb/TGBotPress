@@ -131,6 +131,25 @@ async function failStarsOrder(pool, rid, code, message) {
         client.release();
     }
 }
+/** Release a claim only before the external gift/signing call has started. */
+async function releaseUnstartedPayment(pool, rid) {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const removed = await client.query("DELETE FROM t_platform_premium_payment WHERE order_rid=$1 AND state IN ('prepared','submitting') RETURNING order_rid", [rid]);
+        if (removed.rowCount === 1)
+            await client.query("UPDATE t_premium_platform_order SET status=1,comments='履约任务已暂停，将重新处理',update_time=now() WHERE rid=$1 AND status=6", [rid]);
+        await client.query('COMMIT');
+        return removed.rowCount === 1;
+    }
+    catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+    }
+    finally {
+        client.release();
+    }
+}
 async function telegramStarsCall(fetcher, token, method, payload) {
     if (!/^\d{5,20}:[A-Za-z0-9_-]{20,100}$/u.test(token))
         throw new Error('TELEGRAM_BOT_TOKEN_INVALID');
@@ -194,8 +213,10 @@ async function fulfillStarsOrder(pool, order, fetcher, shouldContinue, logger) {
     if (!platform?.bot_token)
         return 'failed';
     try {
-        if (!shouldContinue())
+        if (!shouldContinue()) {
+            await releaseUnstartedPayment(pool, order.rid);
             return 'skipped';
+        }
         let balance;
         try {
             balance = await telegramStarsCall(fetcher, platform.bot_token, 'getMyStarBalance');
@@ -213,6 +234,10 @@ async function fulfillStarsOrder(pool, order, fetcher, shouldContinue, logger) {
             await waitForStars(pool, order.rid, 'BOT_STARS_INSUFFICIENT');
             return 'waiting';
         }
+        if (!shouldContinue()) {
+            await releaseUnstartedPayment(pool, order.rid);
+            return 'skipped';
+        }
         const submitting = await pool.connect();
         try {
             const changed = await submitting.query("UPDATE t_platform_premium_payment SET state='submitting',updated_at=now() WHERE order_rid=$1 AND state='prepared' RETURNING order_rid", [order.rid]);
@@ -221,6 +246,10 @@ async function fulfillStarsOrder(pool, order, fetcher, shouldContinue, logger) {
         }
         finally {
             submitting.release();
+        }
+        if (!shouldContinue()) {
+            await releaseUnstartedPayment(pool, order.rid);
+            return 'skipped';
         }
         const gift = await telegramStarsCall(fetcher, platform.bot_token, 'giftPremiumSubscription', { user_id: Number(order.premium_tg_user_id), month_count: order.premium_package_month, star_count: required, text: `会员订单 #${order.rid}` });
         if (!gift.ok || gift.result !== true) {
@@ -277,8 +306,10 @@ async function fulfillOrder(pool, order, fetcher, options, shouldContinue, logge
         return 'failed';
     let signerInvoked = false;
     try {
-        if (!shouldContinue())
+        if (!shouldContinue()) {
+            await releaseUnstartedPayment(pool, order.rid);
             return 'skipped';
+        }
         if (Number(platform.platform_name) === 3 || !order.recipient)
             throw new Error('PREMIUM_FRAGMENT_ORDER_PLATFORM_MISMATCH');
         const cookie = options.decryptSecret(platform.platform_cookie), mnemonic = options.decryptSecret(platform.platform_phrase);
@@ -300,14 +331,24 @@ async function fulfillOrder(pool, order, fetcher, options, shouldContinue, logge
             throw new Error('FRAGMENT_TRANSACTION_INVALID');
         const amount = (BigInt(String(rawAmount)) / 1000000000n).toString() + '.' + (BigInt(String(rawAmount)) % 1000000000n).toString().padStart(9, '0');
         const ref = refFromPayload(payload);
-        if (!shouldContinue())
+        if (!shouldContinue()) {
+            await releaseUnstartedPayment(pool, order.rid);
             return 'skipped';
+        }
         const submitting = await pool.connect();
+        let started = false;
         try {
-            await submitting.query("UPDATE t_platform_premium_payment SET state='submitting',updated_at=now() WHERE order_rid=$1 AND state='prepared'", [order.rid]);
+            const changed = await submitting.query("UPDATE t_platform_premium_payment SET state='submitting',updated_at=now() WHERE order_rid=$1 AND state='prepared' RETURNING order_rid", [order.rid]);
+            started = changed.rowCount === 1;
         }
         finally {
             submitting.release();
+        }
+        if (!started)
+            return 'manual';
+        if (!shouldContinue()) {
+            await releaseUnstartedPayment(pool, order.rid);
+            return 'skipped';
         }
         signerInvoked = true;
         const txHash = await options.runPayment(amount, ref, order.premium_package_month, mnemonic);

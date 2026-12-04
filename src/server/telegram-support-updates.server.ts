@@ -3,6 +3,7 @@ import type { Pool } from 'pg'
 import { constants, createPrivateKey, privateDecrypt, randomBytes, randomInt, type KeyObject } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { db } from './db.server'
+import { decryptPlatformSecret } from './platform-secrets.server'
 import { claimManagedPluginUpdate, releaseManagedPluginUpdate, type ManagedModuleId } from '../plugins/module-lifecycle.server'
 import { digest } from './security'
 import { analyzeMessage } from './moderation-scan.server'
@@ -15,7 +16,16 @@ import { telegramTradeStatisticsClaimPredicate, telegramTradeStatisticsMessage }
 import { handleTelegramAdminActivation, telegramAdminActivationClaimPredicate } from './telegram-admin-activation.server'
 import { registeredCloneProxy as cloneProxyPlugin } from '../plugins/registry.server'
 const { handleToken: handleCloneProxyTokenUpdate, handleUpdate: handleTelegramCloneProxyUpdate, claimPredicate: telegramCloneProxyClaimPredicate } = cloneProxyPlugin.telegram
-import { handleTelegramPremiumPackageCallback, handleTelegramPremiumUsernameReply, premiumPackageCallbackClaimPredicate, premiumUsernameReplyClaimPredicate } from './telegram-premium-purchases.server'
+import {
+  handlePremiumCancelUnpaidCallback as handlePremiumCancelUnpaidCallbackFromPlugin,
+  handlePremiumChooseAgainCallback as handlePremiumChooseAgainCallbackFromPlugin,
+  handlePremiumWalletPayCallback as handlePremiumWalletPayCallbackFromPlugin,
+  handleTelegramPremiumPackageCallback,
+  handleTelegramPremiumUsernameReply,
+  isPremiumUsernameReplyCandidate,
+  premiumPackageCallbackClaimPredicate,
+  premiumUsernameReplyClaimPredicate,
+} from '@tgbotpress/plugin-premium/purchases'
 import { DISABLED_SECRET_COMMAND_REPLY, DISABLED_SECRET_COMMAND_PREFIXES, isDisabledSensitiveTelegramCommand } from './telegram-disabled-secret-commands.server'
 import { createTelegramLatencyReporter, type TelegramLatencyOutcome } from './telegram-latency.server'
 
@@ -27,6 +37,7 @@ type Config = { bot_token: string | null; bot_username: string | null; bot_admin
 type Tg = { ok?: boolean; description?: string; result?: { message_id?: number } }
 type ActiveUpdateLatency = { botRid: number; updateTypes: string[]; receivedAtMs: number; claimedAtMs: number; handlerStartedAt: number }
 const activeUpdateLatencies = new Map<number, ActiveUpdateLatency>()
+const decryptPremiumSecret = (value: string | null) => value ? decryptPlatformSecret(value, 'premium-platform-secret') : ''
 const updateLatencyReporter = createTelegramLatencyReporter({ emit: summary => console.info(JSON.stringify(summary)) })
 const updateLatencyFlushTimer = setInterval(() => updateLatencyReporter.flush(), 60_000)
 updateLatencyFlushTimer.unref?.()
@@ -393,7 +404,7 @@ export async function telegramSupportUpdateClaimable(pool: Database, botRid: num
   const isCalculator = !editedMessage && message?.chat?.type === 'private' && !message.from?.is_bot && telegramCalculatorReply(textOf(message)) !== null
   const isKeyreply = !editedMessage && !isCalculator && message?.chat?.type === 'private' && !message.from?.is_bot && await telegramKeyreplyClaimable(pool, botRid, update)
   const text = typeof message?.text === 'string' ? message.text.trim() : ''
-  const isPremiumUsernameReply = !editedMessage && message?.chat?.type === 'private' && !message.from?.is_bot && text.length >= 4 && text.startsWith('@')
+  const isPremiumUsernameReply = !editedMessage && isPremiumUsernameReplyCandidate(update)
   const predicate = editedMessage ? editedClaimablePredicate : isPremiumUsernameReply ? `(${otherClaimablePredicate}) OR (${premiumUsernameReplyClaimPredicate})` : isCalculator || isKeyreply ? claimablePredicate : otherClaimablePredicate
   const result = await pool.query<{ claimable: boolean }>(`SELECT EXISTS (
     SELECT 1 FROM t_telegram_bot b
@@ -3426,19 +3437,19 @@ export async function syncTelegramSupportUpdates(options: { pool?: Database; fet
           count++
           continue
         }
-        if (await handleTelegramPremiumPackageCallback(pool, fetcher, item.bot_rid, item.update_body)) {
+        if (await handleTelegramPremiumPackageCallback(pool, fetcher, item.bot_rid, item.update_body, decryptPremiumSecret)) {
           await processed(pool, item.rid, owner)
           count++
           continue
         }
         if (premiumWalletPayCallback(item.update_body)) {
-          await handlePremiumWalletPayCallback(pool, fetcher, item.bot_rid, item.update_body)
+          await handlePremiumWalletPayCallbackFromPlugin(pool as unknown as Pick<Pool, 'query' | 'connect'>, fetcher, item.bot_rid, item.update_body)
           await processed(pool, item.rid, owner)
           count++
           continue
         }
         if (premiumCancelUnpaidCallback(item.update_body)) {
-          await handlePremiumCancelUnpaidCallback(pool, fetcher, item.bot_rid, item.update_body)
+          await handlePremiumCancelUnpaidCallbackFromPlugin(pool as unknown as Pick<Pool, 'query' | 'connect'>, fetcher, item.bot_rid, item.update_body)
           await processed(pool, item.rid, owner)
           count++
           continue
@@ -3456,7 +3467,7 @@ export async function syncTelegramSupportUpdates(options: { pool?: Database; fet
           continue
         }
         if (premiumChooseAgainCallback(item.update_body)) {
-          await handlePremiumChooseAgainCallback(pool, fetcher, item.bot_rid, item.update_body)
+          await handlePremiumChooseAgainCallbackFromPlugin(pool as unknown as Pick<Pool, 'query' | 'connect'>, fetcher, item.bot_rid, item.update_body)
           await processed(pool, item.rid, owner)
           count++
           continue
@@ -3523,7 +3534,7 @@ export async function syncTelegramSupportUpdates(options: { pool?: Database; fet
         }
         const m = privateMessage(item.update_body)
         if (!m) throw new Error('bad_private_message')
-        if (await handleTelegramPremiumUsernameReply(pool as unknown as Pick<Pool, 'query' | 'connect'>, fetcher, item.bot_rid, item.rid, m)) {
+        if (await handleTelegramPremiumUsernameReply(pool as unknown as Pick<Pool, 'query' | 'connect'>, fetcher, item.bot_rid, item.rid, m, decryptPremiumSecret)) {
           await processed(pool, item.rid, owner)
           count++
           continue

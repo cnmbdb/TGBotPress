@@ -43,6 +43,15 @@ test('energy API keys retain RSA v2 compatibility when an RSA key pair is config
   })
 })
 
+test('premium platform secrets use a distinct APP_KEY encryption context', () => {
+  withEnv({ APP_KEY: 'fixture-app-key-that-is-at-least-32-bytes-long' }, () => {
+    const encrypted = encryptPlatformSecret('premium-cookie-fixture', 'premium-platform-secret')
+    assert.match(encrypted, /^v3:/)
+    assert.equal(decryptPlatformSecret(encrypted, 'premium-platform-secret'), 'premium-cookie-fixture')
+    assert.throws(() => decryptPlatformSecret(encrypted, 'energy-platform-api-key'))
+  })
+})
+
 test('energy API key encryption fails clearly when neither RSA nor a stable app key exists', () => {
   withEnv({}, () => assert.throws(() => encryptPlatformSecret('fixture'), /PLATFORM_SECRET_KEY_UNAVAILABLE/))
 })
