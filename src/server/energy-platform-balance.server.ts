@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import { db } from './db.server'
 import { decryptPlatformSecret } from './platform-secrets.server'
+import { NL_API_DEFAULT_BASE_URL, NL_API_ENDPOINTS } from '@tgbotpress/plugin-energy/nl-api'
 
 type Database = Pick<Pool, 'query'>
 type Logger = Pick<Console, 'info' | 'error'>
@@ -95,9 +96,9 @@ async function providerBalance(row: Platform, options: { fetcher: typeof fetch; 
     payload = await request('https://admin.weidubot.cc/api/trc_api/user_info', requestOptions({ token: decryptPlatformSecret(row.platform_apikey) }))
   } else if (name === 7) {
     if (!uid || !row.platform_apikey) return null
-    const base = process.env.NL_API_BASE_URL || String(row.comments ?? '').match(/nl_api_url=([^\s]+)/i)?.[1] || 'https://tgnl-home.hfz.pw'
+    const base = process.env.NL_API_BASE_URL || String(row.comments ?? '').match(/nl_api_url=([^\s]+)/i)?.[1] || NL_API_DEFAULT_BASE_URL
     const url = safeUrl(base)
-    url.pathname = url.pathname.replace(/\/$/, '') + '/v1/get_api_user_info'
+    url.pathname = url.pathname.replace(/\/$/, '') + NL_API_ENDPOINTS.accountInfo
     url.searchParams.set('username', uid)
     url.searchParams.set('password', decryptPlatformSecret(row.platform_apikey))
     payload = await request(url.toString())

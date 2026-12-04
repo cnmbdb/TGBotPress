@@ -3,6 +3,7 @@ import { isIP } from 'node:net'
 import type { Pool } from 'pg'
 import { db } from './db.server'
 import { decryptPlatformSecret } from './platform-secrets.server'
+import { NL_API_DEFAULT_BASE_URL, NL_API_ENDPOINTS } from '@tgbotpress/plugin-energy/nl-api'
 
 type Database = Pick<Pool, 'query' | 'connect'>
 type Logger = Pick<Console, 'error'>
@@ -97,8 +98,8 @@ export async function placeOrder(fetcher:typeof fetch,row:EnergyPurchaseRequest,
   }
   if(name===7) {
     const fromComment=String(platform.comments??'').match(/nl_api_url=([^\s]+)/i)?.[1]
-    const base=externalSupplierBase(process.env.NL_API_BASE_URL?.trim()||fromComment||'https://tgnl-home.hfz.pw')
-    const target=new URL('/v1/delegate_tran',base)
+    const base=externalSupplierBase(process.env.NL_API_BASE_URL?.trim()||fromComment||NL_API_DEFAULT_BASE_URL)
+    const target=new URL(NL_API_ENDPOINTS.energyRental,base)
     const result=await requestJson(fetcher,target,{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({username:platform.platform_uid,password:secret,energy:amount,day:row.energy_day,receiver_address:row.wallet_addr})})
     if(!((result.success===true)||result.tx_hash||result.txHash)) return rejection(result)
     const orderId=String(result.tx_hash??result.txHash??('NLAPI_'+Math.floor(now()/1000))),used=String(result.cost_trx??'0')
