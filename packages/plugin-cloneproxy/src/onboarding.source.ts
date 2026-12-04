@@ -33,17 +33,19 @@ async function configFor(pool: Pick<Pool, 'query'>, botRid: number) {
 }
 
 export async function appendCloneProxyButton(pool: Pick<Pool, 'query'>, botRid: number, chatType: unknown, markup: unknown) {
-  if (chatType !== 'private' || !markup || typeof markup !== 'object') return markup
-  const value = markup as { keyboard?: unknown[] }
-  if (!Array.isArray(value.keyboard)) return markup
+  if (chatType !== 'private') return markup
   try {
     const result = await pool.query<{ enabled: number }>('SELECT is_enable AS enabled FROM t_telegram_clone_proxy_config WHERE master_bot_rid=$1 LIMIT 1', [botRid])
     if (Number(result.rows[0]?.enabled) !== 1) return markup
-    const hasEntry = value.keyboard.some(row => Array.isArray(row) && row.some(button => ['克隆/代理', '克隆/代理机器人', '克隆代理机器人'].includes(typeof button === 'string' ? button : String((button as { text?: unknown } | null)?.text ?? ''))))
+    const value = markup && typeof markup === 'object' ? markup as { keyboard?: unknown[]; inline_keyboard?: unknown[]; resize_keyboard?: unknown; one_time_keyboard?: unknown } : {}
+    if (Array.isArray(value.inline_keyboard)) return markup
+    const current = Array.isArray(value.keyboard) ? value.keyboard : []
+    const hasEntry = current.some(row => Array.isArray(row) && row.some(button => ['克隆/代理', '克隆/代理机器人', '克隆代理机器人'].includes(typeof button === 'string' ? button : String((button as { text?: unknown } | null)?.text ?? ''))))
     if (hasEntry) return markup
-    const contactRow = value.keyboard.findIndex(row => Array.isArray(row) && row.some(button => (typeof button === 'string' ? button : String((button as { text?: unknown } | null)?.text ?? '')) === '👨联系客服'))
-    const keyboard = value.keyboard.map((row, index) => index === contactRow ? [{ text: CLONE_PROXY_BUTTON }, ...(row as unknown[])] : row)
-    return contactRow >= 0 ? { ...value, keyboard } : { ...value, keyboard: [...keyboard, [{ text: CLONE_PROXY_BUTTON }]] }
+    const contactRow = current.findIndex(row => Array.isArray(row) && row.some(button => (typeof button === 'string' ? button : String((button as { text?: unknown } | null)?.text ?? '')) === '👨联系客服'))
+    const keyboard = current.map((row, index) => index === contactRow ? [{ text: CLONE_PROXY_BUTTON }, ...(row as unknown[])] : row)
+    const next = contactRow >= 0 ? keyboard : [...keyboard, [{ text: CLONE_PROXY_BUTTON }]]
+    return { ...value, keyboard: next, resize_keyboard: value['resize_keyboard'] ?? true, one_time_keyboard: value['one_time_keyboard'] ?? false }
   } catch { return markup }
 }
 

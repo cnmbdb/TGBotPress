@@ -24,6 +24,13 @@ test('clone proxy entry button is appended only to enabled private reply keyboar
   assert.match(telegramCloneProxyClaimPredicate, /克隆\/代理机器人/u)
 })
 
+test('clone proxy entry button is sent as a persistent private keyboard when a reply has no keyboard', async () => {
+  const appended = await appendCloneProxyButton(enabledPool as never, 8, 'private', null) as { keyboard: unknown[][]; resize_keyboard: boolean; one_time_keyboard: boolean }
+  assert.deepEqual(appended, { keyboard: [[{ text: CLONE_PROXY_BUTTON }]], resize_keyboard: true, one_time_keyboard: false })
+  const inline = { inline_keyboard: [[{ text: 'Existing action', callback_data: 'existing' }]] }
+  assert.equal(await appendCloneProxyButton(enabledPool as never, 8, 'private', inline), inline)
+})
+
 test('private entry button sends the legacy offer and add callback', async () => {
   const previous = process.env.PLATFORM_TELEGRAM_ACTIONS
   process.env.PLATFORM_TELEGRAM_ACTIONS = 'true'
