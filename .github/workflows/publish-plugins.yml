@@ -25,6 +25,7 @@ jobs:
           scope: '@tgbotpress'
       - run: npm ci
       - run: npm run typecheck
+      - run: node --test scripts/builtin-plugin-runtime-imports.test.mjs
       - run: node --test packages/plugin-energy/test/demo-data.test.js
       - run: node --test packages/plugin-transit/test/readiness.test.js
       - run: node --test scripts/builtin-package-update-node-options.test.mjs scripts/builtin-plugin-overrides.test.mjs
