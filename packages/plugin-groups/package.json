@@ -150,6 +150,6 @@
     "lucide-react": "^1.62.0"
   },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "registry": "https://registry.npmjs.org"
   }
 }

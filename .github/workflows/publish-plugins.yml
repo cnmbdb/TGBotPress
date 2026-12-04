@@ -1,0 +1,50 @@
+name: Publish plugin packages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-plugin-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          scope: '@tgbotpress'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm exec tsx --test src/plugins/package-installer.test.ts src/plugins/plugin-deployment.test.ts src/plugins/plugin-runtime.test.ts
+      - name: Publish missing package versions
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -eu
+          for plugin in sdk groups transit energy monitor collection shop cloneproxy; do
+            dir="packages/plugin-$plugin"
+            name=$(node -p "require('./$dir/package.json').name")
+            version=$(node -p "require('./$dir/package.json').version")
+            status=$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/${name//@/%40}/$version")
+            if [ "$status" = 200 ]; then
+              echo "$name@$version already published"
+            elif [ "$status" = 404 ]; then
+              (cd "$dir" && npm pack --dry-run --ignore-scripts && npm publish --access public --ignore-scripts)
+            else
+              echo "Registry check failed for $name@$version: HTTP $status" >&2
+              exit 1
+            fi
+          done

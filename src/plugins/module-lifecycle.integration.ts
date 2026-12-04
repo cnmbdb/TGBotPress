@@ -67,7 +67,9 @@ test('managed plugin lifecycle drains, blocks uninstall, preserves data, and res
     assert.equal(await changeManagedPlugin(isolated,id,'resume'),'active','repeated resume stays active')
   }
 
-  await assert.rejects(changeManagedPlugin(isolated,'transit','disable'),/plugin_has_dependents:collection/)
+  assert.equal(await changeManagedPlugin(isolated,'transit','disable'),'draining')
+  await assert.rejects(changeManagedPlugin(isolated,'transit','uninstall'),/plugin_has_dependents:collection/)
+  assert.equal(await changeManagedPlugin(isolated,'transit','resume'),'active')
   await changeManagedPlugin(isolated,'collection','disable')
   await changeManagedPlugin(isolated,'collection','uninstall')
   await isolated.query('INSERT INTO t_transit_wallet_trade_list(process_status) VALUES(1)')

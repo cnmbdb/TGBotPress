@@ -2,7 +2,7 @@
   "name": "@tgbotpress/plugin-sdk",
   "version": "0.1.0",
   "type": "module",
-  "publishConfig": { "registry": "https://npm.pkg.github.com" },
+  "publishConfig": { "registry": "https://registry.npmjs.org" },
   "exports": {
     ".": { "types": "./src/index.d.ts", "import": "./src/index.js" }
   },
