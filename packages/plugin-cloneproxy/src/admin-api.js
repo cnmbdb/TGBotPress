@@ -164,6 +164,10 @@ function createCloneProxyApi(services) {
         await client.query("BEGIN");
         await lockCloneProxyLifecycle(client);
         let message = "";
+        if (!actionValue.startsWith("lifecycle_") && await getCloneProxyLifecycle(client) !== "active") {
+          await client.query("ROLLBACK");
+          return Response.json({ message: "插件已停用或正在排空，暂不能修改设置" }, { status: 409, headers: H });
+        }
         if (actionValue === "lifecycle_disable" || actionValue === "lifecycle_resume" || actionValue === "lifecycle_uninstall" || actionValue === "lifecycle_install") {
           z.object({ action: z.literal(actionValue) }).strict().parse(raw);
           try {
