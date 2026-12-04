@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, readlink, realpath, rename, symlink, unlink } from 'node:fs/promises'
+import { cp, lstat, mkdir, readFile, readlink, realpath, rename, rm, symlink, unlink } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 
 export async function activateBuiltinPackageOverrides() {
@@ -17,31 +17,43 @@ export async function activateBuiltinPackageOverrides() {
     const packageJson = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
     if (packageJson.name !== packageName || packageJson.version !== marker.version) throw new Error('plugin_update_package_mismatch')
     const packageEntry = resolve(process.cwd(), 'node_modules', ...packageName.split('/'))
-    let packageSlot = packageEntry
+    await mkdir(dirname(packageEntry), { recursive: true })
+    const appRoot = await realpath(process.cwd()), entryParent = await realpath(dirname(packageEntry))
+    const entryCanonical = resolve(entryParent, basename(packageEntry)), entryRelative = relative(appRoot, entryCanonical)
+    if (!entryRelative || entryRelative === '..' || entryRelative.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`)) throw new Error('plugin_update_slot_path_invalid')
+
+    let entryInfo
+    try { entryInfo = await lstat(packageEntry) } catch (error) { if (error?.code !== 'ENOENT') throw error }
+    if (entryInfo?.isSymbolicLink()) {
+      const target = await readlink(packageEntry)
+      const currentTarget = resolve(target.startsWith('/') ? target : resolve(entryParent, target))
+      if (currentTarget === packageRoot) continue
+    } else if (entryInfo) {
+      const installedPackage = JSON.parse(await readFile(join(packageEntry, 'package.json'), 'utf8'))
+      if (installedPackage.name !== packageName) throw new Error('plugin_update_bundled_identity_invalid')
+    }
+
+    // Replace the node_modules link itself. Renaming its resolved target can cross
+    // from the image filesystem to a mounted volume and fail with EXDEV on Railway.
+    const stagedEntry = `${packageEntry}.override-${process.pid}-${Date.now()}`
+    let backup
     try {
-      const entryInfo = await lstat(packageEntry)
-      if (entryInfo.isSymbolicLink()) {
-        const target = await readlink(packageEntry)
-        packageSlot = resolve(target.startsWith('/') ? target : resolve(dirname(packageEntry), target))
+      await symlink(packageRoot, stagedEntry, 'dir')
+      if (entryInfo && !entryInfo.isSymbolicLink()) {
+        backup = `${packageEntry}.bundled-${marker.version}`
+        try { await lstat(backup); backup = `${backup}.${Date.now()}` } catch (error) { if (error?.code !== 'ENOENT') throw error }
+        await cp(packageEntry, backup, { recursive: true, errorOnExist: true, force: false })
+        await rm(packageEntry, { recursive: true, force: true })
       }
-    } catch (error) { if (error?.code !== 'ENOENT') throw error }
-    const slotCanonical = resolve(await realpath(dirname(packageSlot)), basename(packageSlot))
-    const slotRelative = relative(await realpath(process.cwd()), slotCanonical)
-    if (!slotRelative || slotRelative === '..' || slotRelative.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`)) throw new Error('plugin_update_slot_path_invalid')
-    try {
-      const bundledPackage = JSON.parse(await readFile(join(packageSlot, 'package.json'), 'utf8'))
-      if (bundledPackage.name !== packageName) throw new Error('plugin_update_bundled_identity_invalid')
-    } catch (error) { if ((error).code !== 'ENOENT') throw error }
-    await mkdir(resolve(packageSlot, '..'), { recursive: true })
-    try {
-      const slotInfo = await lstat(packageSlot)
-      if (slotInfo.isSymbolicLink()) await unlink(packageSlot)
-      else {
-        const backup = `${packageSlot}.bundled-${marker.version}`
-        try { await lstat(backup); await rename(backup, `${backup}.${Date.now()}`) } catch (error) { if (error?.code !== 'ENOENT') throw error }
-        await rename(packageSlot, backup)
+      await rename(stagedEntry, packageEntry)
+    } catch (error) {
+      await unlink(stagedEntry).catch(() => undefined)
+      if (backup) {
+        try { await lstat(packageEntry) } catch (entryError) {
+          if (entryError?.code === 'ENOENT') await cp(backup, packageEntry, { recursive: true, errorOnExist: true, force: false }).catch(() => undefined)
+        }
       }
-    } catch (error) { if (error?.code !== 'ENOENT') throw error }
-    await symlink(packageRoot, packageSlot, 'dir')
+      throw error
+    }
   }
 }
