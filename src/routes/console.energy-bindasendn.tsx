@@ -15,6 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { api, ApiError } from '@/lib/api'
+import { EnergyDemoPreview } from '@/components/energy-demo-preview'
 
 type Config = { rid:number|null; is_enable:boolean; energy_per_send:number; activate_threshold:string; daily_limit:number; monthly_limit:number; n_addr_daily_limit:number; audit_threshold:string; audit_enabled:boolean; whitelist:string; blacklist:string; retry_count:number; energy_platform_bot_rid:number|null }
 type Bot = { rid:number; bot_username:string|null; bot_firstname:string|null }
@@ -71,6 +72,7 @@ function BindASendNPage() {
    <Tabs value={tab} onValueChange={value=>{setTab(value);setPage(1);mutation.reset()}} className="space-y-3">
     <TabsList className="grid w-full grid-cols-3 sm:w-[420px]"><TabsTrigger value="config">全局配置</TabsTrigger><TabsTrigger value="bindings">绑定记录</TabsTrigger><TabsTrigger value="grants">发放记录</TabsTrigger></TabsList>
     <TabsContent value="config" className="mt-0">
+     {configQuery.data?.config.rid===null && <EnergyDemoPreview page="bindConfig"/>}
      {configQuery.error&&<div role="alert" className="mb-3 rounded-lg border border-destructive/30 bg-card px-3 py-2 text-xs text-destructive">{configQuery.error instanceof ApiError?configQuery.error.message:'配置读取失败'}</div>}
      <form onSubmit={submitConfig} className="space-y-3">
       <section className="rounded-xl bg-card p-3 sm:p-4">
@@ -109,6 +111,7 @@ function BindASendNPage() {
       <Select value={draft.status} onValueChange={value=>setDraft({...draft,status:value})}><SelectTrigger className="h-9 text-xs"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">全部状态</SelectItem>{['待激活','已激活','已解绑','管理员禁用'].map((label,index)=><SelectItem key={index} value={String(index)}>{label}</SelectItem>)}</SelectContent></Select>
       <Button size="sm" className="h-9"><Search className="mr-1 size-3.5"/>搜索</Button>
      </form>
+     {rowsQuery.data?.total===0 && page===1 && Object.values(filters).every(value=>!String(value).trim() || value==='all') && <EnergyDemoPreview page="bindings"/>}
      <section className="overflow-hidden rounded-xl bg-card">
       <header className="flex h-11 items-center justify-between border-b px-3"><h2 className="text-sm font-semibold">绑定记录 <span className="font-normal text-muted-foreground">{total} 条</span></h2><Button variant="ghost" size="icon" className="size-8" aria-label="刷新绑定记录" onClick={()=>rowsQuery.refetch()}><RefreshCw className="size-3.5"/></Button></header>
       <div className="hidden overflow-x-auto md:block"><Table className="min-w-[1040px]"><TableHeader><TableRow>{['ID','机器人','TG 用户 ID','A 地址','状态','激活门槛','激活时间','绑定时间','解绑时间','解绑原因','操作'].map(label=><TableHead key={label} className="h-9 px-3 text-xs">{label}</TableHead>)}</TableRow></TableHeader><TableBody>
@@ -129,6 +132,7 @@ function BindASendNPage() {
       <div className="flex items-center gap-1"><Input type="date" aria-label="开始日期" className="h-9 min-w-0 text-xs" value={draft.date_start} onChange={e=>setDraft({...draft,date_start:e.target.value})}/><span className="text-muted-foreground">—</span><Input type="date" aria-label="结束日期" className="h-9 min-w-0 text-xs" value={draft.date_end} onChange={e=>setDraft({...draft,date_end:e.target.value})}/></div>
       <Button size="sm" className="h-9"><Search className="mr-1 size-3.5"/>搜索</Button>
      </form>
+     {rowsQuery.data?.total===0 && page===1 && Object.values(filters).every(value=>!String(value).trim() || value==='all') && <EnergyDemoPreview page="grants"/>}
      <section className="overflow-hidden rounded-xl bg-card">
       <header className="flex h-11 items-center justify-between border-b px-3"><h2 className="text-sm font-semibold">发放记录 <span className="font-normal text-muted-foreground">{total} 条</span></h2><Button variant="ghost" size="icon" className="size-8" aria-label="刷新发放记录" onClick={()=>rowsQuery.refetch()}><RefreshCw className="size-3.5"/></Button></header>
       <div className="hidden overflow-x-auto md:block"><Table className="min-w-[1180px]"><TableHeader><TableRow>{['ID','机器人','TG 用户 ID','A 地址','N 地址','触发 TxHash','发放能量','发放状态','审核状态','重试次数','失败原因','发放时间','操作'].map(label=><TableHead key={label} className="h-9 px-3 text-xs">{label}</TableHead>)}</TableRow></TableHeader><TableBody>
