@@ -443,6 +443,8 @@ const messages: Record<string, Record<ExtraLocale, string>> = {
   "回复消息与广告格式": { en: "Reply message and ad formats", ru: "Форматы ответных сообщений и рекламы", ja: "返信メッセージと広告の形式" },
   "内置变量": { en: "Built-in variables", ru: "Встроенные переменные", ja: "組み込み変数" },
   "变量": { en: "Variable", ru: "Переменная", ja: "変数" },
+  "部署中": { en: "Deploying", ru: "Развёртывание", ja: "デプロイ中" },
+  "更新至 v": { en: "Update to v", ru: "Обновить до v", ja: "v に更新" },
 }
 
 export function translateUiText(value: string, locale: Locale): string {
