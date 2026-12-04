@@ -12,6 +12,7 @@ type TelegramResult = { ok?: boolean; result?: { message_id?: number }; descript
 export type PremiumTelegramDatabase = Database
 export type PremiumTelegramMessage = Message
 export type PremiumTelegramUpdate = Update
+export type PremiumSecretDecryptor = (value: string | null) => string
 type PremiumPackage = { rid: number; premium_platform_rid: number; platform_name: number; package_name: string; package_month: number; usdt_price: string; show_notes: string | null; package_pic: string | null; receive_wallet: string | null; platform_hash: string | null; platform_cookie: string | null }
 type Purchase = { update_rid: number; bot_rid: number; chat_id: string; premium_tg_username: string; premium_name: string; order_rid: number; package_name: string; premium_package_month: number; fulfillment_method: 'fragment_ton'|'telegram_stars'; need_pay_usdt: string; need_pay_stars: number; premium_tg_user_id: string|null; receive_wallet: string; created_at: string; expire_time: string; notification_sent: boolean }
 
@@ -146,8 +147,8 @@ function decryptPlatformCookie(value: string | null) {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-async function searchFragmentRecipient(fetcher: typeof fetch, pkg: PremiumPackage, username: string) {
-  const cookie = decryptPlatformCookie(pkg.platform_cookie)
+async function searchFragmentRecipient(fetcher: typeof fetch, pkg: PremiumPackage, username: string, decryptSecret?: PremiumSecretDecryptor) {
+  const cookie = decryptSecret ? decryptSecret(pkg.platform_cookie) : decryptPlatformCookie(pkg.platform_cookie)
   const url = new URL('https://fragment.com/api')
   url.searchParams.set('hash', String(pkg.platform_hash ?? ''))
   const form = new URLSearchParams({ query: username, months: String(pkg.package_month), method: 'searchPremiumGiftRecipient' })
@@ -183,7 +184,7 @@ function packageKeyboard(packages: Array<{ package_name: string; callback_data: 
   return { inline_keyboard: rows }
 }
 
-export async function handleTelegramPremiumPackageCallback(pool: Queryable, fetcher: typeof fetch, botRid: number, update: Update) {
+export async function handleTelegramPremiumPackageCallback(pool: Queryable, fetcher: typeof fetch, botRid: number, update: Update, decryptSecret?: PremiumSecretDecryptor) {
   const selected = callbackSelection(update)
   if (!selected) return false
   const token = await botTokenFor(pool, botRid)
@@ -329,7 +330,7 @@ function uniqueRandomPrice(base: bigint) {
   return offsets.map(offset => priceText(base + BigInt(offset)))
 }
 
-export async function handleTelegramPremiumUsernameReply(pool: Database, fetcher: typeof fetch, botRid: number, updateRid: number, message: Message) {
+export async function handleTelegramPremiumUsernameReply(pool: Database, fetcher: typeof fetch, botRid: number, updateRid: number, message: Message, decryptSecret?: PremiumSecretDecryptor) {
   const selected = premiumMessage(message)
   if (!selected) return false
   const token = await botTokenFor(pool, botRid)
@@ -400,7 +401,7 @@ export async function handleTelegramPremiumUsernameReply(pool: Database, fetcher
       await sendText(fetcher, token, selected.chatId, 'Fragment 平台配置不完整，暂时无法创建订单，请联系管理员。', selected.messageId)
       return true
     }
-    try { fragment = await searchFragmentRecipient(fetcher, packageData, selected.username); premiumName = fragment.displayName }
+    try { fragment = await searchFragmentRecipient(fetcher, packageData, selected.username, decryptSecret); premiumName = fragment.displayName }
     catch (error) {
       const reason = error instanceof Error && error.message !== 'RSA_PRIVATE_KEY_UNAVAILABLE' && error.message !== 'PREMIUM_PLATFORM_COOKIE_MISSING' && error.message !== 'RSA_CIPHERTEXT_INVALID'
         ? escapeHtml(error.message.replace(/[\u0000-\u001f<>]/gu, ' ').slice(0, 180)) : '平台暂时无法验证该用户'
@@ -559,8 +560,8 @@ export async function handlePremiumChooseAgainCallback(pool: Database, fetcher: 
   return true
 }
 
-export async function handlePremiumTelegramCallback(pool: Database, fetcher: typeof fetch, botRid: number, update: Update) {
-  if (await handleTelegramPremiumPackageCallback(pool, fetcher, botRid, update)) return true
+export async function handlePremiumTelegramCallback(pool: Database, fetcher: typeof fetch, botRid: number, update: Update, decryptSecret?: PremiumSecretDecryptor) {
+  if (await handleTelegramPremiumPackageCallback(pool, fetcher, botRid, update, decryptSecret)) return true
   if (await handlePremiumWalletPayCallback(pool, fetcher, botRid, update)) return true
   if (await handlePremiumCancelUnpaidCallback(pool, fetcher, botRid, update)) return true
   return handlePremiumChooseAgainCallback(pool, fetcher, botRid, update)

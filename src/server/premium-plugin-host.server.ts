@@ -1,24 +1,11 @@
-import { createPublicKey, type KeyObject } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import type { PremiumAdminHost } from '@tgbotpress/plugin-premium/admin-api'
 import { can, identity, run } from './api.server'
 import { db } from './db.server'
-import { encryptRsaV2 } from './rsa-storage.server'
+import { encryptPlatformSecret } from './platform-secrets.server'
 import { BotServiceError } from './bot-service.server'
 import { boundedFormData, saveMessageImage } from './media-storage.server'
 
 const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }
-let publicKey: KeyObject | null = null
-
-function encryptPlatformSecret(value: string) {
-  if (!publicKey) {
-    const path = process.env.TRON_RSA_PUBLIC_KEY_PATH
-    const raw = (path ? readFileSync(path, 'utf8') : process.env.TRON_RSA_PUBLIC_KEY)?.replace(/\\n/g, '\n').trim()
-    if (!raw) throw new Error('RSA_PUBLIC_KEY_UNAVAILABLE')
-    publicKey = createPublicKey(raw)
-  }
-  return encryptRsaV2(value, publicKey, 3000)
-}
 
 async function parsePackageBody(request: Request) {
   const contentType = request.headers.get('content-type') || ''
@@ -46,7 +33,7 @@ export const premiumPluginHost: PremiumAdminHost = {
   run,
   telegramActionsEnabled: () => process.env.PLATFORM_TELEGRAM_ACTIONS === 'true',
   platformOrigin: () => process.env.PLATFORM_ORIGIN,
-  encryptPlatformSecret,
+  encryptPlatformSecret: value => encryptPlatformSecret(value, 'premium-platform-secret'),
   parsePackageBody,
   savePackageImage: saveMessageImage,
   serviceErrorResponse: error => error instanceof BotServiceError ? Response.json({ message: error.message }, { status: error.status, headers }) : null,
