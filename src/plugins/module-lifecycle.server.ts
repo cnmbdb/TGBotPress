@@ -22,8 +22,12 @@ const blockerQueries: Record<ManagedModuleId, string> = {
   shop: `SELECT 0::int AS count`,
 }
 
-async function lock(client: Pick<PoolClient, 'query'>, pluginId: string) {
+async function lockLifecycleTransition(client: Pick<PoolClient, 'query'>, pluginId: string) {
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('plugin:'||$1||':lifecycle',0))", [pluginId])
+}
+
+async function lockLifecycleReader(client: Pick<PoolClient, 'query'>, pluginId: string) {
+  await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('plugin:'||$1||':lifecycle',0))", [pluginId])
 }
 
 export async function managedPluginStatus(pool: Pick<Pool, 'query'>, pluginId: ManagedModuleId) {
@@ -40,7 +44,7 @@ export async function changeManagedPlugin(pool: Db, pluginId: ManagedModuleId, a
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
-    await lock(client, pluginId)
+    await lockLifecycleTransition(client, pluginId)
     const row = await client.query<{state:PluginLifecycleState}>("SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id=$1 FOR UPDATE", [pluginId])
     const current = row.rows[0]?.state ?? 'active'
     const manifest=pluginCatalog.find(plugin=>plugin.id===pluginId)
@@ -81,7 +85,7 @@ export async function changeManagedPlugin(pool: Db, pluginId: ManagedModuleId, a
 export async function claimManagedPluginUpdate(pool:Db,pluginId:ManagedModuleId,updateRid:number,receivedAt:Date|string) {
   const client=await pool.connect(),owner=randomUUID(),taskName='telegram-update:'+updateRid
   try {
-    await client.query('BEGIN');await lock(client,pluginId)
+    await client.query('BEGIN');await lockLifecycleReader(client,pluginId)
     const result=await client.query<{state:string;disabled_at:Date|string|null;enabled_at:Date|string|null}>("SELECT state,disabled_at,enabled_at FROM t_platform_plugin_lifecycle WHERE plugin_id=$1",[pluginId])
     const row=result.rows[0]
     if(row){
@@ -104,7 +108,7 @@ export async function runPluginTaskWithLease<T>(pluginId: string, taskName: stri
   let acquired = false, heartbeat: ReturnType<typeof setInterval> | undefined
   try {
     await client.query('BEGIN')
-    await lock(client, pluginId)
+    await lockLifecycleReader(client, pluginId)
     const state = await client.query<{state:string}>("SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id=$1", [pluginId])
     if (state.rows[0]?.state === 'uninstalled') { await client.query('COMMIT'); return { skipped: true, reason: 'plugin_uninstalled' } as T }
     const draining = state.rows[0]?.state === 'draining'
