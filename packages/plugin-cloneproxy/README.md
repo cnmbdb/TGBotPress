@@ -6,19 +6,19 @@ TGBotPress 克隆/代理插件的可发布包。目前包含业务入口和宿�
 
 - `./revenue`：精确金额与分佣计算。
 - `./settlement`：从主应用注入连接池、日志器和停止信号，执行收益结算。
-- `./onboarding`：Telegram 私聊开户、余额支付、订单取消和入口按钮处理。
+- `./onboarding`：Telegram 私聊开户、余额支付、订单取消和入口按钮处理；克隆代理启用时，私聊回复会自动带上“克隆/代理”常驻按钮，即使原回复没有键盘。
 - `./token-intake`：Token 校验、机器人创建、配置复制和 Webhook 注册；必须注入宿主的配置复制、Webhook 地址和签名服务。
 - `./admin-api`：管理 API；必须注入宿主身份认证、权限判断、数据库连接和生命周期服务。
 
 ## 发布
 
-包使用 `@tgbotpress` scope，registry 是 GitHub Packages：
+包发布到 npmjs 的 `@tgbotpress` scope。合并到 `main` 后由仓库 `Publish plugin packages` GitHub Actions 发布新版本：
 
 ```sh
-npm install --registry=https://npm.pkg.github.com @tgbotpress/plugin-cloneproxy
+npm install @tgbotpress/plugin-cloneproxy
 ```
 
-当前版本尚未发布。发布由仓库的 `publish-plugin-cloneproxy.yml` 在 `plugin-cloneproxy-v*` 标签或手动触发时执行。安装插件的应用必须提供 `zod` peer dependency，并由宿主控制版本和来源。
+插件包版本由 `package.json` 与导出的 manifest 保持一致。安装插件的应用必须提供 `zod` peer dependency，并由宿主控制版本和来源。
 
 ## 安全边界
 

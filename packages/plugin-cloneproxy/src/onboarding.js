@@ -24,17 +24,19 @@ async function configFor(pool, botRid) {
   return result.rows[0] ?? null;
 }
 async function appendCloneProxyButton(pool, botRid, chatType, markup) {
-  if (chatType !== "private" || !markup || typeof markup !== "object") return markup;
-  const value = markup;
-  if (!Array.isArray(value.keyboard)) return markup;
+  if (chatType !== "private") return markup;
   try {
     const result = await pool.query("SELECT is_enable AS enabled FROM t_telegram_clone_proxy_config WHERE master_bot_rid=$1 LIMIT 1", [botRid]);
     if (Number(result.rows[0]?.enabled) !== 1) return markup;
-    const hasEntry = value.keyboard.some((row) => Array.isArray(row) && row.some((button) => ["\u514B\u9686/\u4EE3\u7406", "\u514B\u9686/\u4EE3\u7406\u673A\u5668\u4EBA", "\u514B\u9686\u4EE3\u7406\u673A\u5668\u4EBA"].includes(typeof button === "string" ? button : String(button?.text ?? ""))));
+    const value = markup && typeof markup === "object" ? markup : {};
+    if (Array.isArray(value.inline_keyboard)) return markup;
+    const current = Array.isArray(value.keyboard) ? value.keyboard : [];
+    const hasEntry = current.some((row) => Array.isArray(row) && row.some((button) => ["\u514B\u9686/\u4EE3\u7406", "\u514B\u9686/\u4EE3\u7406\u673A\u5668\u4EBA", "\u514B\u9686\u4EE3\u7406\u673A\u5668\u4EBA"].includes(typeof button === "string" ? button : String(button?.text ?? ""))));
     if (hasEntry) return markup;
-    const contactRow = value.keyboard.findIndex((row) => Array.isArray(row) && row.some((button) => (typeof button === "string" ? button : String(button?.text ?? "")) === "\u{1F468}\u8054\u7CFB\u5BA2\u670D"));
-    const keyboard = value.keyboard.map((row, index) => index === contactRow ? [{ text: CLONE_PROXY_BUTTON }, ...row] : row);
-    return contactRow >= 0 ? { ...value, keyboard } : { ...value, keyboard: [...keyboard, [{ text: CLONE_PROXY_BUTTON }]] };
+    const contactRow = current.findIndex((row) => Array.isArray(row) && row.some((button) => (typeof button === "string" ? button : String(button?.text ?? "")) === "\u{1F468}\u8054\u7CFB\u5BA2\u670D"));
+    const keyboard = current.map((row, index) => index === contactRow ? [{ text: CLONE_PROXY_BUTTON }, ...row] : row);
+    const next = contactRow >= 0 ? keyboard : [...keyboard, [{ text: CLONE_PROXY_BUTTON }]];
+    return { ...value, keyboard: next, resize_keyboard: value.resize_keyboard ?? true, one_time_keyboard: value.one_time_keyboard ?? false };
   } catch {
     return markup;
   }
