@@ -31,13 +31,26 @@ async function lockLifecycleReader(client: Pick<PoolClient, 'query'>, pluginId: 
 }
 
 export async function managedPluginStatus(pool: Pick<Pool, 'query'>, pluginId: ManagedModuleId) {
-  const [state, blockers, executions, inbox] = await Promise.all([
-    pool.query<{ state: PluginLifecycleState }>('SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id=$1', [pluginId]),
+  const state = await pool.query<{ state: PluginLifecycleState }>('SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id=$1', [pluginId])
+  const current = state.rows[0]?.state ?? 'active'
+  const dependentIds = pluginCatalog.filter(plugin => (plugin.dependencies as readonly string[]).includes(pluginId)).map(plugin => plugin.id)
+  const drainTasks = current === 'draining' && pluginId === 'transit'
+    ? pluginCatalog.find(plugin => plugin.id === pluginId)?.drainTasks ?? []
+    : []
+  const [blockers, executions, inbox, dependentRows] = await Promise.all([
     pool.query<CountRow>(blockerQueries[pluginId]),
-    pool.query<CountRow>("SELECT count(*)::int AS count FROM t_platform_plugin_execution WHERE plugin_id=$1 AND lease_until>now()", [pluginId]),
+    drainTasks.length
+      ? pool.query<CountRow>("SELECT count(*)::int AS count FROM t_platform_plugin_execution WHERE plugin_id=$1 AND lease_until>now() AND NOT (task_name=ANY($2::text[]))", [pluginId, drainTasks])
+      : pool.query<CountRow>("SELECT count(*)::int AS count FROM t_platform_plugin_execution WHERE plugin_id=$1 AND lease_until>now()", [pluginId]),
     pool.query<CountRow>(pendingSupportSql),
+    dependentIds.length
+      ? pool.query<{ plugin_id: string }>(`SELECT d.plugin_id FROM unnest($1::text[]) AS d(plugin_id)
+        LEFT JOIN t_platform_plugin_lifecycle l ON l.plugin_id=d.plugin_id
+        WHERE COALESCE(l.state,'active')<>'uninstalled'`, [dependentIds])
+      : Promise.resolve({ rows: [], rowCount: 0 }),
   ])
-  return { state: state.rows[0]?.state ?? 'active', blockers: (blockers.rows[0]?.count ?? 0)+(inbox.rows[0]?.count ?? 0), executions: executions.rows[0]?.count ?? 0 }
+  const dependents = dependentRows.rows.map(row => pluginCatalog.find(plugin => plugin.id === row.plugin_id)?.name ?? row.plugin_id)
+  return { state: current, blockers: (blockers.rows[0]?.count ?? 0)+(inbox.rows[0]?.count ?? 0), executions: executions.rows[0]?.count ?? 0, dependents }
 }
 
 export async function changeManagedPlugin(pool: Db, pluginId: ManagedModuleId, action: PluginLifecycleAction) {
@@ -51,7 +64,9 @@ export async function changeManagedPlugin(pool: Db, pluginId: ManagedModuleId, a
     if(action==='install') for(const dependency of manifest?.dependencies??[]){const dep=await client.query<{state:string}>('SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id=$1',[dependency]);if(dep.rows[0]?.state!=='active')throw new Error('plugin_dependency_unavailable:'+dependency)}
     if(action==='uninstall'){
       const dependentIds=pluginCatalog.filter(plugin=>(plugin.dependencies as readonly string[]).includes(pluginId)).map(plugin=>plugin.id)
-      if(dependentIds.length){const dependent=await client.query<{plugin_id:string}>("SELECT plugin_id FROM t_platform_plugin_lifecycle WHERE plugin_id=ANY($1::text[]) AND state<>'uninstalled' LIMIT 1",[dependentIds]);if(dependent.rowCount)throw new Error('plugin_has_dependents:'+dependent.rows[0].plugin_id)}
+      if(dependentIds.length){const dependent=await client.query<{plugin_id:string}>(`SELECT d.plugin_id FROM unnest($1::text[]) AS d(plugin_id)
+        LEFT JOIN t_platform_plugin_lifecycle l ON l.plugin_id=d.plugin_id
+        WHERE COALESCE(l.state,'active')<>'uninstalled' LIMIT 1`,[dependentIds]);if(dependent.rowCount)throw new Error('plugin_has_dependents:'+dependent.rows[0].plugin_id)}
     }
     let next: PluginLifecycleState
     if (action === 'disable') {
@@ -68,7 +83,10 @@ export async function changeManagedPlugin(pool: Db, pluginId: ManagedModuleId, a
       if (current === 'uninstalled') { await client.query('COMMIT'); return current }
       if (current !== 'draining') throw new Error('plugin_must_drain')
       const busy = await client.query<CountRow>(blockerQueries[pluginId])
-      const running = await client.query<CountRow>("SELECT count(*)::int AS count FROM t_platform_plugin_execution WHERE plugin_id=$1 AND lease_until>now()", [pluginId])
+      const drainTasks = pluginId === 'transit' ? manifest?.drainTasks ?? [] : []
+      const running = drainTasks.length
+        ? await client.query<CountRow>("SELECT count(*)::int AS count FROM t_platform_plugin_execution WHERE plugin_id=$1 AND lease_until>now() AND NOT (task_name=ANY($2::text[]))", [pluginId, drainTasks])
+        : await client.query<CountRow>("SELECT count(*)::int AS count FROM t_platform_plugin_execution WHERE plugin_id=$1 AND lease_until>now()", [pluginId])
       const inbox = await client.query<CountRow>(pendingSupportSql)
       if ((busy.rows[0]?.count ?? 0) > 0) throw new Error('plugin_has_outstanding_business:' + busy.rows[0].count)
       if ((running.rows[0]?.count ?? 0) > 0) throw new Error('plugin_tasks_still_running:' + running.rows[0].count)
