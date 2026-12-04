@@ -1,7 +1,7 @@
-import { constants, createPrivateKey, privateDecrypt, createHash, type KeyObject } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import { db } from './db.server'
+import { decryptPlatformSecret } from './platform-secrets.server'
 
 type Database = Pick<Pool, 'query'>
 type Logger = Pick<Console, 'info' | 'error'>
@@ -14,28 +14,6 @@ type PlatformName = 1 | 2 | 3 | 4 | 5 | 6 | 7
 type Json = Record<string, any>
 const timeout = 6000
 
-function privateKey(): KeyObject {
-  const path = process.env.TRON_RSA_PRIVATE_KEY_PATH
-  const raw = (path ? readFileSync(path, 'utf8') : process.env.TRON_RSA_PRIVATE_KEY)?.replace(/\\n/g, '\n').trim()
-  if (!raw) throw new Error('RSA_PRIVATE_KEY_UNAVAILABLE')
-  return createPrivateKey(raw)
-}
-function decryptApiKey(ciphertext: string): string {
-  const key = privateKey(), bytes = (key.asymmetricKeyDetails?.modulusLength ?? 0) / 8
-  if (!bytes || bytes < 256 || bytes % 1 !== 0) throw new Error('RSA_KEY_INVALID')
-  const versioned = ciphertext.startsWith('v2:')
-  const encoded = (versioned ? ciphertext.slice(3) : ciphertext).replace(/-/g, '+').replace(/_/g, '/')
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw new Error('RSA_CIPHERTEXT_INVALID')
-  const encrypted = Buffer.from(encoded, 'base64')
-  if (!encrypted.length || encrypted.length % bytes !== 0) throw new Error('RSA_CIPHERTEXT_INVALID')
-  const parts: Buffer[] = []
-  for (let offset = 0; offset < encrypted.length; offset += bytes) {
-    parts.push(privateDecrypt(versioned
-      ? { key, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha1' }
-      : { key, padding: constants.RSA_PKCS1_PADDING }, encrypted.subarray(offset, offset + bytes)))
-  }
-  return Buffer.concat(parts).toString('utf8')
-}
 function objectValue(value: unknown): Json | null {
   if (typeof value === 'string') { try { value = JSON.parse(value) } catch { return null } }
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Json : null
@@ -94,12 +72,12 @@ async function providerBalance(row: Platform, options: { fetcher: typeof fetch; 
   let payload: unknown
   if (name === 1) {
     if (!row.platform_apikey) return null
-    const secret = decryptApiKey(row.platform_apikey), time = String(Math.floor(options.now() / 1000))
+    const secret = decryptPlatformSecret(row.platform_apikey), time = String(Math.floor(options.now() / 1000))
     const sign = createHash('md5').update(secret + 'time' + time + 'uid' + uid).digest('hex')
     payload = await request('https://api.tronqq.com/openapi/v1/user/balance', requestOptions({ time: Number(time), uid, sign }))
   } else if (name === 2) {
     if (!row.platform_apikey) return null
-    payload = await request('https://api.wallet.buzz/?api=getBalance&apikey=' + encodeURIComponent(decryptApiKey(row.platform_apikey)))
+    payload = await request('https://api.wallet.buzz/?api=getBalance&apikey=' + encodeURIComponent(decryptPlatformSecret(row.platform_apikey)))
   } else if (name === 3) {
     if (uid.length !== 34 || !options.tronGridKeys.length) return null
     const key = options.tronGridKeys[Math.floor(Math.random() * options.tronGridKeys.length)]
@@ -114,14 +92,14 @@ async function providerBalance(row: Platform, options: { fetcher: typeof fetch; 
     payload = await request(url.toString())
   } else if (name === 6) {
     if (!row.platform_apikey) return null
-    payload = await request('https://admin.weidubot.cc/api/trc_api/user_info', requestOptions({ token: decryptApiKey(row.platform_apikey) }))
+    payload = await request('https://admin.weidubot.cc/api/trc_api/user_info', requestOptions({ token: decryptPlatformSecret(row.platform_apikey) }))
   } else if (name === 7) {
     if (!uid || !row.platform_apikey) return null
     const base = process.env.NL_API_BASE_URL || String(row.comments ?? '').match(/nl_api_url=([^\s]+)/i)?.[1] || 'https://tgnl-home.hfz.pw'
     const url = safeUrl(base)
     url.pathname = url.pathname.replace(/\/$/, '') + '/v1/get_api_user_info'
     url.searchParams.set('username', uid)
-    url.searchParams.set('password', decryptApiKey(row.platform_apikey))
+    url.searchParams.set('password', decryptPlatformSecret(row.platform_apikey))
     payload = await request(url.toString())
   } else return null
   return balanceFrom(payload, name)

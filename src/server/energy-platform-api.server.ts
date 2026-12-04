@@ -1,9 +1,8 @@
-import { constants, createPublicKey, publicEncrypt, type KeyObject } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { can, identity, run, type Identity } from './api.server'
 import { db } from './db.server'
 import { BotServiceError } from './bot-service.server'
+import { encryptPlatformSecret } from './platform-secrets.server'
 
 const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }
 const base = 'admin.energy.platform'
@@ -12,22 +11,6 @@ const groups = ['A', 'B', 'C', 'D', 'E', 'F', 'G'] as const
 const platformNames: Record<number, string> = { 1: 'Neee.cc', 2: 'RentEnergysBot', 3: '自己质押代理', 4: 'trongas.io（已关闭）', 5: '机器人开发代理（已关闭）', 6: 'Sohu 搜狐', 7: 'NL-API' }
 const canAccess = (user: Identity) => can(user, '能量管理', `${base}.index`) && can(user, '能量平台', `${base}.index`)
 const permitted = (user: Identity, permission: string, action: string) => can(user, permission, `${base}.${action}`)
-let publicKey: KeyObject | null = null
-function encryptApiKey(value: string) {
-  if (!publicKey) {
-    const path = process.env.TRON_RSA_PUBLIC_KEY_PATH
-    const raw = (path ? readFileSync(path, 'utf8') : process.env.TRON_RSA_PUBLIC_KEY)?.replace(/\\n/g, '\n').trim()
-    if (!raw) throw new Error('公钥未配置')
-    publicKey = createPublicKey(raw)
-  }
-  const modulusBytes = Math.ceil((publicKey.asymmetricKeyDetails?.modulusLength || 2048) / 8)
-  const maxPart = modulusBytes - 42
-  const data = Buffer.from(value, 'utf8')
-  if (!data.length || data.length > maxPart * 8) throw new RangeError('API 密钥长度超出存储限制')
-  const encrypted: Buffer[] = []
-  for (let offset = 0; offset < data.length; offset += maxPart) encrypted.push(publicEncrypt({ key: publicKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha1' }, data.subarray(offset, offset + maxPart)))
-  return `v2:${Buffer.concat(encrypted).toString('base64')}`
-}
 function badOrigin(request: Request) {
   const expected = process.env.PLATFORM_ORIGIN ? new URL(process.env.PLATFORM_ORIGIN).origin : ''
   if (!expected || request.headers.get('origin') !== expected) return Response.json({ message: '请求来源无效' }, { status: 403, headers })
@@ -103,7 +86,7 @@ export function energyPlatformApi(request: Request) {
     if (operation === 'api-key') {
       const input = z.object({ action: z.literal('api-key'), rid: id, platform_apikey: z.string().trim().min(1).max(4000), permission_id: z.coerce.number().int().min(0).max(2_147_483_647).default(0) }).strict().parse(body)
       let encrypted: string
-      try { encrypted = encryptApiKey(input.platform_apikey) } catch (error) { return Response.json({ message: error instanceof RangeError ? error.message : '服务端 RSA 公钥未配置' }, { status: error instanceof RangeError ? 400 : 503, headers }) }
+      try { encrypted = encryptPlatformSecret(input.platform_apikey) } catch (error) { return Response.json({ message: error instanceof RangeError ? error.message : '服务端密钥配置无效或未配置' }, { status: error instanceof RangeError ? 400 : 503, headers }) }
       const changed = await db.query('UPDATE t_energy_platform SET platform_apikey=$2,permission_id=$3,update_time=now() WHERE rid=$1 RETURNING rid', [input.rid, encrypted, input.permission_id])
       if (!changed.rowCount) return Response.json({ message: '能量平台不存在' }, { status: 404, headers })
       await db.query('INSERT INTO t_platform_audit_log(admin_id,action,resource_id) VALUES($1,$2,$3)', [user.id,'energy.platform.api-key',input.rid])
@@ -114,7 +97,7 @@ export function energyPlatformApi(request: Request) {
       const input = schema.parse(body)
       if (input.tg_notice_bot_rid !== null) { const bot = await db.query('SELECT rid FROM t_telegram_bot WHERE rid=$1', [input.tg_notice_bot_rid]); if (!bot.rowCount) return Response.json({ message: '通知机器人不存在' }, { status: 400, headers }) }
       let encrypted: string | null = null
-      if (input.platform_apikey) { try { encrypted = encryptApiKey(input.platform_apikey) } catch (error) { return Response.json({ message: error instanceof RangeError ? error.message : '服务端 RSA 公钥未配置' }, { status: error instanceof RangeError ? 400 : 503, headers }) } }
+      if (input.platform_apikey) { try { encrypted = encryptPlatformSecret(input.platform_apikey) } catch (error) { return Response.json({ message: error instanceof RangeError ? error.message : '服务端密钥配置无效或未配置' }, { status: error instanceof RangeError ? 400 : 503, headers }) } }
       const client = await db.connect()
       try {
         await client.query('BEGIN')
