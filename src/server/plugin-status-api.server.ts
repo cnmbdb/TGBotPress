@@ -55,11 +55,14 @@ export function pluginStatusApi(request: Request) {
         const latestVersion = await latestNpmVersion(`@tgbotpress/plugin-${plugin.id}`)
         if (!latestVersion || compareStableVersions(latestVersion, currentVersion) <= 0) return Response.json({ message: '当前插件已是最新版本', latestVersion: latestVersion ?? currentVersion }, { status: 409, headers })
         try {
-          const staged = await installBuiltinNpmPackageUpdate(plugin.id, latestVersion)
-          const deployment = await redeployLatestRailwayImage()
-          if (!deployment.ok) return Response.json({ message: deployment.message || 'Railway 部署未成功启动', latestVersion }, { status: 502, headers })
+          await installBuiltinNpmPackageUpdate(plugin.id, latestVersion)
           statusCache = null
-          return Response.json({ ok: true, currentVersion, latestVersion, deployment, staged, message: '已安装插件包并触发 GitHub Actions 最新镜像部署；部署完成后会核对实际加载版本' }, { headers })
+          setTimeout(() => {
+            void redeployLatestRailwayImage().then(result => {
+              if (!result.ok) console.error('Plugin update deployment was not accepted: ' + result.message)
+            }).catch(error => console.error('Plugin update deployment failed: ' + (error instanceof Error ? error.message : 'unknown error')))
+          }, 2_000)
+          return Response.json({ ok: true, currentVersion, latestVersion, deploymentScheduled: true, message: '插件包已暂存，平台将在短暂延迟后开始部署；部署完成并加载新版本后，此按钮会自动消失' }, { status: 202, headers })
         } catch (error) {
           return Response.json({ message: error instanceof Error ? error.message : '插件更新部署失败' }, { status: 502, headers })
         }
