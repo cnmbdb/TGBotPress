@@ -1,6 +1,6 @@
 export const manifest = {
   id: 'energy',
-  version: '0.1.1',
+  version: '0.1.2',
   hostRange: '>=1.0.0 <2.0.0',
   sdkVersion: '0.1.0',
   name: '能量管理',

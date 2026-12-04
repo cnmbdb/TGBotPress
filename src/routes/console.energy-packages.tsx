@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { api, ApiError } from '@/lib/api'
+import { EnergyDemoPreview } from '@/components/energy-demo-preview'
 
 type Row = { rid: number; bot_rid: number; bot_firstname: string | null; bot_username: string | null; package_type: number; package_name: string; energy_amount: number; energy_day: number; energy_day_label: string; trx_price: string; usdt_price: string; agent_trx_price: string; status: number; enabled: boolean; seq_sn: number; show_notes: string | null; package_pic: string | null; create_time: string | null; update_time: string | null }
 type Bot = { rid: number; bot_firstname: string | null; bot_username: string | null }
@@ -63,6 +64,7 @@ function EnergyPackagesPage() {
         {query.data?.canCopy && <Button type="button" size="sm" variant="outline" className="h-9" onClick={() => { mutation.reset(); setSourceBot(''); setTargetBot(''); setIntent({ kind: 'copy', sourceBotRid: 0, targetBotRid: 0 }) }}><Copy className="mr-1 size-3.5" />复制套餐</Button>}
         {query.data?.canBatchDelete && <Button type="button" size="sm" variant="outline" className="h-9 text-destructive" onClick={() => { mutation.reset(); setBatchBot(''); setIntent({ kind: 'batch-delete', botRid: 0 }) }}>批量删除</Button>}
       </form>
+      {query.data?.total===0 && page===1 && !search.trim() && botFilter==='all' && <EnergyDemoPreview page="packages"/>}
       {query.error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">{query.error instanceof ApiError ? query.error.message : '加载失败，请重试'}</div>}
       <section className="overflow-hidden rounded-xl bg-card">
         <header className="flex h-11 items-center justify-between border-b px-3"><h1 className="flex items-center gap-2 text-sm font-semibold"><Zap className="size-4 text-muted-foreground" />能量套餐</h1><span className="text-xs text-muted-foreground">共 {total} 条</span></header>

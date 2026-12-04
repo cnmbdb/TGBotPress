@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api, ApiError } from '@/lib/api'
+import { EnergyDemoPreview } from '@/components/energy-demo-preview'
 
 type Bot={rid:number;bot_username:string|null;bot_firstname:string|null;is_open_bishu:boolean}
 type Row={rid:number;bot_rid:number;bot_username:string|null;bot_firstname:string|null;tg_uid:string;wallet_addr:string;status:number;status_label:string;is_buy:string;is_buy_label:string;current_bandwidth_quantity:string;current_energy_quantity:string;total_buy_energy_quantity:string;total_buy_quantity:number;max_buy_quantity:number;total_buy_usdt:string;bishu_stop_day:number;create_time:string|null;back_comments:string|null;comments:string|null;package_open:boolean}
@@ -64,6 +65,7 @@ function Page(){
    <Button size="sm" className="h-9"><Search className="mr-1 size-3.5"/>搜索</Button><Button type="button" variant="outline" size="icon" className="size-9" aria-label="刷新列表" onClick={()=>query.refetch()}><RefreshCw className="size-3.5"/></Button>
    {query.data?.canAdd&&<Button type="button" size="sm" className="h-9" onClick={openCreate}><Plus className="mr-1 size-3.5"/>添加地址笔数</Button>}
   </form>
+      {query.data?.total===0 && page===1 && Object.values(filter).every(value=>!String(value).trim()) && <EnergyDemoPreview page="bishu"/>}
   {feedback&&<div role="status" className="flex justify-between rounded-lg border bg-card px-3 py-2 text-xs">{feedback}<button onClick={()=>setFeedback('')}>关闭</button></div>}
   {query.error&&<div role="alert" className="rounded-lg border border-destructive/30 bg-card px-3 py-2 text-xs text-destructive">{query.error instanceof ApiError?query.error.message:'加载失败，请重试'}</div>}
   <section className="overflow-hidden rounded-xl bg-card">
