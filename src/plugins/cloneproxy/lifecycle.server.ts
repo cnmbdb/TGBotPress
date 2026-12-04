@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg'
-import { can, identity, run } from '../../server/api.server'
+import { can, identity, run, type Identity } from '../../server/api.server'
 import { db } from '../../server/db.server'
 import { pluginAcceptsWrites } from '../module-lifecycle.server'
 
@@ -70,18 +70,21 @@ export async function changeCloneProxyLifecycle(pool: Database, action: ClonePro
   finally { client.release() }
 }
 
-export function guardCloneProxyWrite(request: Request, handler: (request: Request) => Promise<Response>) {
-  return run(async () => {
+export function createCloneProxyWriteGuard(deps: {
+  db: Pick<Pool, 'query'>
+  identity: (request: Request) => Promise<Identity>
+  can: typeof can
+  run: typeof run
+}) {
+  return (request: Request, handler: (request: Request) => Promise<Response>) => deps.run(async () => {
     if (request.method === 'GET' || request.method === 'HEAD') return handler(request)
-    const client = await db.connect()
-    try {
-      await client.query("SELECT pg_advisory_lock(hashtextextended('plugin:cloneproxy:lifecycle',0))")
-      const user = await identity(request)
-      const allowed = can(user, '克隆/代理基础设置', 'admin.telegram.cloneproxy.basic') || can(user, '克隆/代理商户管理', 'admin.telegram.cloneproxy.merchants')
-      if (!allowed) return Response.json({ message: '没有操作权限' }, { status: 403, headers: { 'Cache-Control': 'no-store' } })
-      const state = await client.query<{state:string}>("SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id='cloneproxy'")
-      if (!pluginAcceptsWrites(state.rows[0]?.state)) return Response.json({ message: state.rows[0]?.state === 'draining' ? '插件正在排空，暂不接受新操作' : '插件已卸载' }, { status: 409, headers: { 'Cache-Control': 'no-store' } })
-      return await handler(request)
-    } finally { await client.query("SELECT pg_advisory_unlock(hashtextextended('plugin:cloneproxy:lifecycle',0))").catch(()=>undefined); client.release() }
+    const user = await deps.identity(request)
+    const allowed = deps.can(user, '克隆/代理基础设置', 'admin.telegram.cloneproxy.basic') || deps.can(user, '克隆/代理商户管理', 'admin.telegram.cloneproxy.merchants')
+    if (!allowed) return Response.json({ message: '没有操作权限' }, { status: 403, headers: { 'Cache-Control': 'no-store' } })
+    const state = await deps.db.query<{state:string}>("SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id='cloneproxy'")
+    if (!pluginAcceptsWrites(state.rows[0]?.state)) return Response.json({ message: state.rows[0]?.state === 'draining' ? '插件正在排空，暂不接受新操作' : '插件已卸载' }, { status: 409, headers: { 'Cache-Control': 'no-store' } })
+    return handler(request)
   })
 }
+
+export const guardCloneProxyWrite = createCloneProxyWriteGuard({ db, identity, can, run })

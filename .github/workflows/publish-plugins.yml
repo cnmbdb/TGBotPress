@@ -26,7 +26,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: node --test packages/plugin-energy/test/demo-data.test.js
-      - run: npx tsx --test src/plugins/package-installer.test.ts src/plugins/plugin-deployment.test.ts src/plugins/plugin-runtime.test.ts
+      - run: npx tsx --test src/plugins/package-installer.test.ts src/plugins/plugin-deployment.test.ts src/plugins/plugin-runtime.test.ts src/plugins/cloneproxy/lifecycle.test.ts
       - name: Publish missing package versions
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
