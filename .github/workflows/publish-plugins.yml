@@ -27,6 +27,7 @@ jobs:
       - run: npm run typecheck
       - run: node --test packages/plugin-energy/test/demo-data.test.js
       - run: node --test packages/plugin-transit/test/readiness.test.js
+      - run: node --test scripts/builtin-package-update-node-options.test.mjs
       - run: npx tsx --test src/plugins/package-installer.test.ts src/plugins/plugin-deployment.test.ts src/plugins/plugin-runtime.test.ts src/plugins/cloneproxy/lifecycle.test.ts
       - name: Publish missing package versions
         env:

@@ -45,7 +45,9 @@ export async function installBuiltinNpmPackageUpdate(pluginId: string, version: 
   await mkdir(versionDir, { recursive: true })
   const archivePath = join(versionDir, 'package.tgz')
   await writeFile(archivePath, bytes)
-  await execFileAsync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--prefix', versionDir, archivePath], { cwd: versionDir })
+  // Keep npm in the host app root: production NODE_OPTIONS may preload host
+  // dependencies such as reflect-metadata, which are unavailable in the empty staging dir.
+  await execFileAsync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--prefix', versionDir, archivePath], { cwd: process.cwd() })
   const packageRoot = join(versionDir, 'node_modules', ...packageName.split('/'))
   const packageJson = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8')) as { name?: unknown; version?: unknown }
   if (packageJson.name !== packageName || packageJson.version !== version) throw new Error('plugin_update_package_identity_mismatch')
