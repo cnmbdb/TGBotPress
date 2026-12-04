@@ -1,5 +1,5 @@
-import { lstat, mkdir, readFile, readlink, rename, symlink, unlink } from 'node:fs/promises'
-import { join, relative, resolve } from 'node:path'
+import { lstat, mkdir, readFile, readlink, realpath, rename, symlink, unlink } from 'node:fs/promises'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 
 export async function activateBuiltinPackageOverrides() {
   const root = resolve(process.env.PLATFORM_PLUGIN_DIR || join(process.env.MEDIA_STORAGE_ROOT || process.cwd(), 'plugin-overrides'))
@@ -20,8 +20,18 @@ export async function activateBuiltinPackageOverrides() {
     let packageSlot = packageEntry
     try {
       const entryInfo = await lstat(packageEntry)
-      if (entryInfo.isSymbolicLink()) packageSlot = resolve(resolve(packageEntry, '..'), await readlink(packageEntry))
+      if (entryInfo.isSymbolicLink()) {
+        const target = await readlink(packageEntry)
+        packageSlot = resolve(target.startsWith('/') ? target : resolve(dirname(packageEntry), target))
+      }
     } catch (error) { if (error?.code !== 'ENOENT') throw error }
+    const slotCanonical = resolve(await realpath(dirname(packageSlot)), basename(packageSlot))
+    const slotRelative = relative(await realpath(process.cwd()), slotCanonical)
+    if (!slotRelative || slotRelative === '..' || slotRelative.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`)) throw new Error('plugin_update_slot_path_invalid')
+    try {
+      const bundledPackage = JSON.parse(await readFile(join(packageSlot, 'package.json'), 'utf8'))
+      if (bundledPackage.name !== packageName) throw new Error('plugin_update_bundled_identity_invalid')
+    } catch (error) { if ((error).code !== 'ENOENT') throw error }
     await mkdir(resolve(packageSlot, '..'), { recursive: true })
     try {
       const slotInfo = await lstat(packageSlot)
