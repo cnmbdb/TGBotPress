@@ -1,8 +1,8 @@
-import { constants, createHash, createPrivateKey, privateDecrypt, type KeyObject } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
 import type { Pool } from 'pg'
 import { db } from './db.server'
+import { decryptPlatformSecret } from './platform-secrets.server'
 
 type Database = Pick<Pool, 'query' | 'connect'>
 type Logger = Pick<Console, 'error'>
@@ -14,25 +14,6 @@ type Purchase = { orderId:string; useTrx:string }
 export type ProviderResult = { kind:'success'; value:Purchase } | { kind:'rejected'; message:string }
 type SignerResponse = { code?:number; data?:{ txid?:string; use_trx?:string|number } }
 
-function privateKey():KeyObject {
-  const path=process.env.TRON_RSA_PRIVATE_KEY_PATH
-  const raw=(path?readFileSync(path,'utf8'):process.env.TRON_RSA_PRIVATE_KEY)?.replace(/\\n/g,'\n').trim()
-  if(!raw) throw new Error('RSA_PRIVATE_KEY_UNAVAILABLE')
-  return createPrivateKey(raw)
-}
-function decryptApiKey(ciphertext:string) {
-  const key=privateKey(),bytes=(key.asymmetricKeyDetails?.modulusLength??0)/8
-  if(!Number.isSafeInteger(bytes)||bytes<256) throw new Error('RSA_KEY_INVALID')
-  const versioned=ciphertext.startsWith('v2:'),encoded=(versioned?ciphertext.slice(3):ciphertext).replace(/-/g,'+').replace(/_/g,'/')
-  if(!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw new Error('RSA_CIPHERTEXT_INVALID')
-  const encrypted=Buffer.from(encoded,'base64')
-  if(!encrypted.length||encrypted.length%bytes) throw new Error('RSA_CIPHERTEXT_INVALID')
-  const parts:Buffer[]=[]
-  for(let i=0;i<encrypted.length;i+=bytes) parts.push(privateDecrypt(versioned
-    ? {key,padding:constants.RSA_PKCS1_OAEP_PADDING,oaepHash:'sha1'}
-    : {key,padding:constants.RSA_PKCS1_PADDING},encrypted.subarray(i,i+bytes)))
-  return Buffer.concat(parts).toString('utf8')
-}
 function signerConfig() {
   const token=process.env.TRON_SIGNER_TOKEN?.trim(),base=process.env.TRON_SIGNER_URL?.trim()
   if(!token||token.length<32||!base) throw new Error('TRON_SIGNER_NOT_CONFIGURED')
@@ -71,7 +52,7 @@ export async function placeOrder(fetcher:typeof fetch,row:EnergyPurchaseRequest,
     return {kind:'success',value:{orderId:txid,useTrx:used}}
   }
   let secret:string
-  try { secret=decryptApiKey(platform.platform_apikey) } catch { return rejection('平台凭据解密失败') }
+  try { secret=decryptPlatformSecret(platform.platform_apikey) } catch { return rejection('平台凭据解密失败') }
   if(name===1) {
     const params:Record<string,string>={uid:String(platform.platform_uid),resource_type:'0',receive_address:row.wallet_addr,amount:String(amount),freeze_day:String(row.energy_day),time:String(Math.floor(now()/1000))}
     const signature=Object.keys(params).sort().map(key=>key+params[key]).join('')
@@ -138,7 +119,7 @@ export async function placeBishuCountOrder(fetcher:typeof fetch,platform:Platfor
     return {kind:'success',value:{orderId:String(orderId),useTrx:used}}
   }
   let secret:string
-  try { secret=decryptApiKey(platform.platform_apikey) } catch { return rejection('平台凭据解密失败') }
+  try { secret=decryptPlatformSecret(platform.platform_apikey) } catch { return rejection('平台凭据解密失败') }
   if(mode==='trongas') {
     const result=await requestJson(fetcher,'https://trongas.io/api/auto/add',{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({username:platform.platform_uid,password:secret,resType:'ENERGY',autoType:0,payment:Number(process.env.TRONGASID_BISHU_PAYMENT??0),autoLimitNums:65000,everyAutoNums:65000,endTime:2556115199,rentTime:24,maxDelegateNums:count,chromeIndex:String(Math.floor(now())),receiveAddress:wallet})})
     const orderId=result.data?.orderId,used=String(result.data?.orderMoney??'0')
