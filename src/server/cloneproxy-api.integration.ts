@@ -22,6 +22,7 @@ for(const sql of [
 'CREATE TABLE t_platform_audit_log(rid bigserial PRIMARY KEY,admin_id bigint,action text,resource_id bigint)',
 "CREATE TABLE t_platform_plugin_lifecycle(plugin_id text PRIMARY KEY,state text NOT NULL,enabled_bot_ids integer[] NOT NULL DEFAULT '{}',disabled_at timestamptz,enabled_at timestamptz,updated_at timestamptz NOT NULL DEFAULT now())",
 'CREATE TABLE t_platform_plugin_execution(plugin_id text,task_name text,owner text,lease_until timestamptz,started_at timestamptz DEFAULT now(),PRIMARY KEY(plugin_id,task_name))',
+'CREATE TABLE t_platform_plugin_config_refresh(bot_rid bigint PRIMARY KEY,status text NOT NULL DEFAULT \'pending\',attempts integer NOT NULL DEFAULT 0,next_attempt_at timestamptz NOT NULL DEFAULT now(),lease_until timestamptz,lease_owner text,last_error_code text,updated_at timestamptz NOT NULL DEFAULT now())',
 'CREATE TABLE t_platform_cloneproxy_token_waiter(consumed_at timestamptz,expires_at timestamptz)',
 'CREATE TABLE t_telegram_bot(rid int PRIMARY KEY,bot_firstname text,bot_username text,bot_token text,recharge_wallet_addr text)',
 'CREATE TABLE t_telegram_bot_user(rid bigserial PRIMARY KEY,bot_rid int,tg_uid bigint,cash_usdt numeric(20,6),cash_trx numeric(20,6))',
@@ -67,6 +68,7 @@ try{
   assert.equal((await call('POST','',{action:'config_save',master_bot_rid:999,is_enable:true,charge_enable:true,open_price:1,default_revenue_ratio:0,merchant_limit:0})).response.status,400)
   assert.equal((await call('POST','',{action:'config_save',master_bot_rid:8,is_enable:false,charge_enable:true,open_price:25.1234567,default_revenue_ratio:125.25,merchant_limit:9})).response.status,200)
   const saved=(await pool.query('SELECT is_enable,charge_enable,merchant_limit,open_price::text,default_revenue_ratio::text FROM t_telegram_clone_proxy_config WHERE rid=1')).rows[0];assert.deepEqual([saved.is_enable,saved.charge_enable,saved.merchant_limit,saved.open_price,saved.default_revenue_ratio],[0,1,9,'25.123457','125.25'])
+  assert.equal((await pool.query('SELECT status FROM t_platform_plugin_config_refresh WHERE bot_rid=8')).rows[0]?.status,'pending','feature toggle queues command synchronization')
  })
  await test('商户搜索、详情脱敏、收益调整、状态与权限',async()=>{
   const list=await call('GET','?action=merchants&page=1&pageSize=10');assert.equal(list.data.total,2);assert.equal(Number(list.data.rows[0].rid),2);assert.equal((await call('GET','?action=merchants&keyword=alice')).data.total,1);assert.equal((await call('GET','?action=merchants&keyword=9002')).data.total,1)

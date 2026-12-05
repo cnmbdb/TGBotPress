@@ -57,6 +57,29 @@ test('private entry button sends the legacy offer and add callback', async () =>
   }
 })
 
+test('a user tapping a stale clone-proxy button after disable gets the old keyboard removed', async () => {
+  const previous = process.env.PLATFORM_TELEGRAM_ACTIONS
+  process.env.PLATFORM_TELEGRAM_ACTIONS = 'true'
+  const disabledPool = { query: async (sql: string) => {
+    if (sql.includes('SELECT c.is_enable,c.charge_enable')) return { rows: [{ is_enable: 0, charge_enable: 0, open_price: '0', default_revenue_ratio: '20', merchant_limit: 5, bot_token: '12345:Abcdefghijklmnopqrstuvwxyz_123', recharge_wallet_addr: null }] }
+    return { rows: [], rowCount: 0 }
+  } }
+  try {
+    const requests: Array<Record<string, unknown>> = []
+    const handled = await handleTelegramCloneProxyUpdate({
+      pool: disabledPool as never,
+      fetcher: async (_input, init) => { requests.push(JSON.parse(String(init?.body))); return Response.json({ ok: true }) },
+      botRid: 8,
+      update: { message: { chat: { id: 77, type: 'private' }, from: { id: 77 }, text: '克隆/代理' } },
+    })
+    assert.equal(handled, true)
+    assert.deepEqual(requests[0]?.reply_markup, { remove_keyboard: true })
+  } finally {
+    if (previous === undefined) delete process.env.PLATFORM_TELEGRAM_ACTIONS
+    else process.env.PLATFORM_TELEGRAM_ACTIONS = previous
+  }
+})
+
 test('free onboarding creates an already-paid opening order and prompts for the bot token', async () => {
   const previous = process.env.PLATFORM_TELEGRAM_ACTIONS
   process.env.PLATFORM_TELEGRAM_ACTIONS = 'true'

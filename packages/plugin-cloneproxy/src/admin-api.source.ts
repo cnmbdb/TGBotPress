@@ -187,13 +187,17 @@ return function cloneProxyApi(req: Request) {
           await client.query('ROLLBACK'); return Response.json({ message: '请选择有效的主机器人' }, { status: 400, headers: H })
         }
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`cloneproxy-config:${d.master_bot_rid}`])
-        const existing = await client.query('SELECT rid FROM t_telegram_clone_proxy_config WHERE master_bot_rid=$1 FOR UPDATE', [d.master_bot_rid])
+        const existing = await client.query('SELECT rid,is_enable FROM t_telegram_clone_proxy_config WHERE master_bot_rid=$1 FOR UPDATE', [d.master_bot_rid])
         if (existing.rowCount) {
           await client.query('UPDATE t_telegram_clone_proxy_config SET is_enable=$2,charge_enable=$3,merchant_limit=$4,open_price=$5,default_revenue_ratio=$6,update_time=now() WHERE rid=$1',
             [existing.rows[0].rid, d.is_enable ? 1 : 0, d.charge_enable ? 1 : 0, d.merchant_limit, d.open_price, d.default_revenue_ratio])
         } else {
           await client.query('INSERT INTO t_telegram_clone_proxy_config(master_bot_rid,is_enable,charge_enable,merchant_limit,open_price,default_revenue_ratio,create_time,update_time) VALUES($1,$2,$3,$4,$5,$6,now(),now())',
             [d.master_bot_rid, d.is_enable ? 1 : 0, d.charge_enable ? 1 : 0, d.merchant_limit, d.open_price, d.default_revenue_ratio])
+        }
+        if (!existing.rowCount || Number(existing.rows[0].is_enable) !== (d.is_enable ? 1 : 0)) {
+          await client.query(`INSERT INTO t_platform_plugin_config_refresh(bot_rid,status,attempts,next_attempt_at,updated_at)
+            VALUES($1,'pending',0,now(),now()) ON CONFLICT(bot_rid) DO UPDATE SET status='pending',next_attempt_at=now(),last_error_code=NULL,updated_at=now()`, [d.master_bot_rid])
         }
         message = '基础设置已保存'
       } else if (actionValue === 'merchant_update') {

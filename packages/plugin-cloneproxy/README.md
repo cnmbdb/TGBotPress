@@ -10,6 +10,8 @@ TGBotPress 克隆/代理插件的可发布包。目前包含业务入口和宿�
 - `./token-intake`：Token 校验、机器人创建、配置复制和 Webhook 注册；必须注入宿主的配置复制、Webhook 地址和签名服务。
 - `./admin-api`：管理 API；必须注入宿主身份认证、权限判断、数据库连接和生命周期服务。
 
+命令 `cloneproxy`、名称包含“克隆/代理”的关键字回复及对应键盘会按机器人功能开关联动；关闭后不再发布/发送这些入口。用户客户端中已缓存的旧 Reply Keyboard 会在用户再次点击克隆入口时移除。
+
 ## 发布
 
 包发布到 npmjs 的 `@tgbotpress` scope。合并到 `main` 后由仓库 `Publish plugin packages` GitHub Actions 发布新版本：
