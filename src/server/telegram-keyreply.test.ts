@@ -594,7 +594,7 @@ test('native opt_type 9 queries filtered OKX C2C offers and escapes merchant fie
   })
 })
 
-test('shared reply keeps energy content and removes transit content and keyboard buttons while transit is disabled', { skip: process.env.PLATFORM_TELEGRAM_ACTIONS !== 'true' }, async () => {
+test('generic keyword reply keeps its content while disabled transit keyboard buttons are removed', { skip: process.env.PLATFORM_TELEGRAM_ACTIONS !== 'true' }, async () => {
   const pool = { query: async (sql: string) => {
     if (sql.startsWith('SELECT kr.rid')) return { rows: [{ rid: 40, bot_token: '12345:Abcdefghijklmnopqrstuvwxyz_123', bot_username: 'sample_bot', bot_admin_username: null, opt_type: 1, monitor_word: 'help', reply_photo: null, reply_content: '24小时自动兑换地址：${trxusdtwallet}\\n实时汇率：${trxusdtrate}\\n\\n✅能量租用：/buyenergy', plugin_ids: ['transit', 'energy'], plugin_manual_override: false }] }
     if (sql.startsWith('SELECT c.exchange_rate')) return { rows: [{ exchange_rate: '2.50', receive_wallet: 'TTransitWallet', show_notes: null }] }
@@ -613,7 +613,7 @@ test('shared reply keeps energy content and removes transit content and keyboard
     botRid: 7,
     message: { chat: { id: 88, type: 'private' }, message_id: 99, text: 'help' },
   }), true)
-  assert.equal(sent?.text, '✅能量租用：/buyenergy')
+  assert.equal(sent?.text, '24小时自动兑换地址：TTransitWallet\n实时汇率：2.50\n\n✅能量租用：/buyenergy')
   assert.deepEqual(sent?.reply_markup, { keyboard: [[{ text: '能量租用' }]], resize_keyboard: true, one_time_keyboard: false, selective: true })
 })
 
