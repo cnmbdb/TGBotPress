@@ -8,8 +8,7 @@ import { enqueuePluginConfigRefresh } from '../plugins/plugin-config-links.serve
 import { pluginInstallRecords, recordBuiltinPluginInstall, recordPluginInstallFailure } from '../plugins/install-records.server'
 import { trustedPackageForPlugin } from '../plugins/install-policy.server'
 import { installRemotePlugin } from '../plugins/remote-install.server'
-import { installBuiltinNpmPackageUpdate, loadedBuiltinPluginVersion } from '../plugins/builtin-package-update.server'
-import { redeployLatestRailwayImage } from './settings-version.server'
+import { canRequestBuiltinPluginRuntimeReload, installBuiltinNpmPackageUpdate, loadedBuiltinPluginVersion, requestBuiltinPluginRuntimeReload } from '../plugins/builtin-package-update.server'
 
 const headers = { 'Cache-Control': 'no-store' }
 let statusCache: { userId: string; expiresAt: number; payload: { plugins: unknown[] } } | null = null
@@ -50,6 +49,7 @@ export function pluginStatusApi(request: Request) {
       if (!hasModuleAccess(user, plugin) && !(plugin.id === 'cloneproxy' && can(user, '克隆/代理基础设置', 'admin.telegram.cloneproxy.basic'))) return Response.json({ message: '没有操作权限' }, { status: 403, headers })
       if (body.action === 'update') {
         if (!user.roles.includes('超级管理员')) return Response.json({ message: '插件更新只能由超级管理员触发' }, { status: 403, headers })
+        if (!canRequestBuiltinPluginRuntimeReload()) return Response.json({ message: '当前运行方式未启用插件运行时热更新，请从平台进程管理器启动服务' }, { status: 503, headers })
         const currentVersion = await loadedBuiltinPluginVersion(plugin.id)
         if (!currentVersion) return Response.json({ message: '无法读取宿主当前加载的插件版本' }, { status: 503, headers })
         const latestVersion = await latestNpmVersion(`@tgbotpress/plugin-${plugin.id}`)
@@ -58,13 +58,11 @@ export function pluginStatusApi(request: Request) {
           await installBuiltinNpmPackageUpdate(plugin.id, latestVersion)
           statusCache = null
           setTimeout(() => {
-            void redeployLatestRailwayImage().then(result => {
-              if (!result.ok) console.error('Plugin update deployment was not accepted: ' + result.message)
-            }).catch(error => console.error('Plugin update deployment failed: ' + (error instanceof Error ? error.message : 'unknown error')))
+            if (!requestBuiltinPluginRuntimeReload(plugin.id, latestVersion)) console.error('Plugin runtime reload request was not delivered for ' + plugin.id)
           }, 2_000)
-          return Response.json({ ok: true, currentVersion, latestVersion, deploymentScheduled: true, message: '插件包已暂存，平台将在短暂延迟后开始部署；部署完成并加载新版本后，此按钮会自动消失' }, { status: 202, headers })
+          return Response.json({ ok: true, currentVersion, latestVersion, runtimeReloadScheduled: true, message: '插件包已暂存，Web/Worker 将在原容器内短暂重启加载新版本；切换期间接口可能短暂不可用，不会创建新的 Railway 部署' }, { status: 202, headers })
         } catch (error) {
-          return Response.json({ message: error instanceof Error ? error.message : '插件更新部署失败' }, { status: 502, headers })
+          return Response.json({ message: error instanceof Error ? error.message : '插件运行时更新失败' }, { status: 502, headers })
         }
       }
       try {

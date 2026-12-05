@@ -10,6 +10,23 @@ const execFileAsync = promisify(execFile)
 const registry = 'https://registry.npmjs.org'
 const maxPackageBytes = 50 * 1024 * 1024
 const builtinPackageNames = new Map<string, string>(pluginCatalog.map(plugin => [plugin.id, `@tgbotpress/plugin-${plugin.id}`]))
+const runtimeReloadMessageType = 'tgbotpress:plugin-runtime-reload'
+
+export function canRequestBuiltinPluginRuntimeReload() {
+  const child = process as unknown as { send?: unknown; connected?: boolean }
+  return process.env.PLATFORM_PROCESS_MODE === 'all' && typeof child.send === 'function' && child.connected !== false
+}
+
+export function requestBuiltinPluginRuntimeReload(pluginId: string, version: string) {
+  const send = (process as unknown as { send?: (message: unknown) => boolean }).send
+  if (typeof send !== 'function') return false
+  try {
+    send.call(process, { type: runtimeReloadMessageType, pluginId, version })
+    return true
+  } catch {
+    return false
+  }
+}
 
 function root() {
   return resolve(process.env.PLATFORM_PLUGIN_DIR || join(process.env.MEDIA_STORAGE_ROOT || process.cwd(), 'plugin-overrides'))

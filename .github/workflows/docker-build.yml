@@ -2,6 +2,15 @@ name: Docker build and publish
 on:
   push:
     branches: [main]
+    paths:
+      - '**'
+      - '!packages/plugin-*/**'
+      - 'packages/plugin-*/migrations/**'
+      - 'packages/plugin-groups/src/*-page.*'
+      - 'packages/plugin-premium/src/admin-pages*'
+      - 'packages/plugin-premium/src/admin-ui-runtime.*'
+      - 'packages/plugin-premium/src/index.js'
+      - 'packages/plugin-sdk/**'
   pull_request:
   workflow_dispatch:
 permissions:
