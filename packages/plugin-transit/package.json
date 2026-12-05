@@ -1,6 +1,6 @@
 {
   "name": "@tgbotpress/plugin-transit",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "publishConfig": {
     "registry": "https://registry.npmjs.org"
@@ -49,6 +49,14 @@
     "./readiness.js": {
       "types": "./src/readiness.d.ts",
       "import": "./src/readiness.js"
+    },
+    "./config-links": {
+      "types": "./src/config-links.d.ts",
+      "import": "./src/config-links.js"
+    },
+    "./config-links.js": {
+      "types": "./src/config-links.d.ts",
+      "import": "./src/config-links.js"
     }
   },
   "files": [

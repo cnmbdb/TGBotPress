@@ -68,6 +68,7 @@ test('native claim and send preserve configured static replies, safe placeholder
     if (sql.startsWith('SELECT kr.rid')) return { rows: [{ rid: 4, bot_token: '12345:Abcdefghijklmnopqrstuvwxyz_123', bot_username: 'bot', bot_admin_username: 'admin', opt_type: 1, monitor_word: 'help', reply_photo: null, reply_content: '<strong>${tgbotname}</strong>\\n${trxusdtwallet}' }] }
     if (sql.startsWith('SELECT c.exchange_rate')) return { rows: [{ exchange_rate: '2.50', receive_wallet: '<T-wallet>', show_notes: null }] }
     if (sql.startsWith('SELECT k.keyboard_name')) return { rows: [{ keyboard_name: 'Open', keyboard_icon_custom_emoji_id: null, keyboard_type: 2, inline_type: 1, keyboard_value: 'https://example.test', seq_sn: 10 }] }
+    if (sql.includes("plugin_id='transit'")) return { rows: [{ state: 'active' }] }
     throw new Error('unexpected query: ' + sql)
   } }
   assert.equal(await telegramKeyreplyClaimable(pool as never, 7, { message: { chat: { type: 'private' }, text: 'help' } }), true)
@@ -436,6 +437,8 @@ test('native opt_type 8 renders escaped account identity, balances, and top-up b
   const pool = { query: async (sql: string) => {
     if (sql.startsWith('SELECT kr.rid')) return { rows: [{ rid: 14, bot_token: '12345:Abcdefghijklmnopqrstuvwxyz_123', bot_username: 'sample_bot', bot_admin_username: '@support_bot', opt_type: 8, monitor_word: '个人中心', reply_photo: null, reply_content: '欢迎' }] }
     if (sql.startsWith('SELECT cash_trx')) return { rows: [{ cash_trx: '20.250000', cash_usdt: '5.750000' }] }
+    if (sql.includes("plugin_id='transit'")) return { rows: [{ state: 'draining' }] }
+    if (sql.includes("plugin_id='transit'")) return { rows: [{ state: 'active' }] }
     throw new Error('unexpected query: ' + sql)
   } }
   let sent: { method: string; payload: Record<string, unknown> } | undefined
@@ -466,6 +469,7 @@ test('native opt_type 8 sends the initialization hint and contact link for missi
   const pool = { query: async (sql: string) => {
     if (sql.startsWith('SELECT kr.rid')) return { rows: [{ rid: 15, bot_token: '12345:Abcdefghijklmnopqrstuvwxyz_123', bot_username: 'sample_bot', bot_admin_username: '@support_bot', opt_type: 8, monitor_word: '个人中心', reply_photo: null, reply_content: '欢迎' }] }
     if (sql.startsWith('SELECT cash_trx')) return { rows: [] }
+    if (sql.includes("plugin_id='transit'")) return { rows: [{ state: 'active' }] }
     throw new Error('unexpected query: ' + sql)
   } }
   let sent: { method: string; payload: Record<string, unknown> } | undefined
@@ -553,6 +557,7 @@ test('native opt_type 10 shows group-safe bot links and missing-mode text', { sk
 test('native opt_type 9 queries filtered OKX C2C offers and escapes merchant fields', { skip: process.env.PLATFORM_TELEGRAM_ACTIONS !== 'true' }, async () => {
   const pool = { query: async (sql: string) => {
     if (sql.startsWith('SELECT kr.rid')) return { rows: [{ rid: 19, bot_token: '12345:Abcdefghijklmnopqrstuvwxyz_123', bot_username: 'sample_bot', bot_admin_username: 'support_bot', opt_type: 9, monitor_word: 'c2c,Z2', reply_photo: null, reply_content: '' }] }
+    if (sql.includes("plugin_id='transit'")) return { rows: [{ state: 'active' }] }
     throw new Error('unexpected query: ' + sql)
   } }
   const requests: string[] = []
@@ -587,6 +592,29 @@ test('native opt_type 9 queries filtered OKX C2C offers and escapes merchant fie
       text: sent?.payload.text,
     },
   })
+})
+
+test('shared reply keeps energy content and removes transit content and keyboard buttons while transit is disabled', { skip: process.env.PLATFORM_TELEGRAM_ACTIONS !== 'true' }, async () => {
+  const pool = { query: async (sql: string) => {
+    if (sql.startsWith('SELECT kr.rid')) return { rows: [{ rid: 40, bot_token: '12345:Abcdefghijklmnopqrstuvwxyz_123', bot_username: 'sample_bot', bot_admin_username: null, opt_type: 1, monitor_word: 'help', reply_photo: null, reply_content: '24小时自动兑换地址：${trxusdtwallet}\\n实时汇率：${trxusdtrate}\\n\\n✅能量租用：/buyenergy', plugin_ids: ['transit', 'energy'], plugin_manual_override: false }] }
+    if (sql.startsWith('SELECT c.exchange_rate')) return { rows: [{ exchange_rate: '2.50', receive_wallet: 'TTransitWallet', show_notes: null }] }
+    if (sql.includes("plugin_id='transit'")) return { rows: [{ state: 'draining' }] }
+    if (sql.startsWith('SELECT k.keyboard_name')) return { rows: [
+      { keyboard_name: '闪兑TRX', keyboard_icon_custom_emoji_id: null, keyboard_type: 1, inline_type: 0, keyboard_value: '', seq_sn: 2 },
+      { keyboard_name: '能量租用', keyboard_icon_custom_emoji_id: null, keyboard_type: 1, inline_type: 0, keyboard_value: '', seq_sn: 1 },
+    ] }
+    if (sql.includes('SELECT is_enable AS enabled')) return { rows: [] }
+    throw new Error('unexpected query: ' + sql)
+  } }
+  let sent: Record<string, any> | undefined
+  assert.equal(await handleTelegramKeywordReply({
+    pool: pool as never,
+    fetcher: async (_input, init) => { sent = JSON.parse(String(init?.body)); return Response.json({ ok: true }) },
+    botRid: 7,
+    message: { chat: { id: 88, type: 'private' }, message_id: 99, text: 'help' },
+  }), true)
+  assert.equal(sent?.text, '✅能量租用：/buyenergy')
+  assert.deepEqual(sent?.reply_markup, { keyboard: [[{ text: '能量租用' }]], resize_keyboard: true, one_time_keyboard: false, selective: true })
 })
 
 
