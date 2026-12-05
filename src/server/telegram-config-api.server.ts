@@ -16,7 +16,7 @@ export function configPermissions(user:Identity,kind:ConfigKind){
  return {add:can(user,command?'添加命令':'添加键盘名称',prefix+'add'),update:can(user,command?'修改命令':'修改键盘名称',prefix+'update'),delete:can(user,command?'删除命令':'删除键盘名称',prefix+'delete'),status:!command&&can(user,'修改键盘名称',prefix+'change_status'),sync:command&&can(user,'同步命令',prefix+'sync'),copy:command&&can(user,'复制命令',prefix+'copy_paste')}
 }
 const commandFields={bot_rid:id,command_type:z.coerce.number().int().min(1).max(3),command:z.string().trim().min(1).max(50),description:z.string().trim().min(1).max(100),seq_sn:integer}
-const keyboardFields={keyboard_type:z.coerce.number().int().min(1).max(2),keyboard_name:z.string().trim().min(1).max(20),keyboard_icon_custom_emoji_id:z.string().max(500).default(''),inline_type:z.coerce.number().int().min(0).max(2),keyboard_value:z.string().max(500).default('-'),seq_sn:integer}
+const keyboardFields={keyboard_type:z.coerce.number().int().min(1).max(2),keyboard_name:z.string().trim().min(1).max(20),keyboard_icon_custom_emoji_id:z.string().max(500).default(''),keyboard_style:z.enum(['default','primary','success','danger']).default('default'),inline_type:z.coerce.number().int().min(0).max(2),keyboard_value:z.string().max(500).default('-'),seq_sn:integer}
 export async function telegramConfigApi(request:Request){return run(async()=>{
  try{
   let body:unknown
@@ -48,7 +48,7 @@ export async function telegramConfigApi(request:Request){return run(async()=>{
     result=await service.saveCommand(values,user.id,action==='update'?id.parse(data.rid):undefined)
    }else{
     const values=z.object(keyboardFields).parse(data)
-    result=await service.saveKeyboard({...values,keyboard_icon_custom_emoji_id:normalizeCustomEmojiId(values.keyboard_icon_custom_emoji_id)},user.id,action==='update'?id.parse(data.rid):undefined)
+    result=await service.saveKeyboard({...values,keyboard_icon_custom_emoji_id:normalizeCustomEmojiId(values.keyboard_icon_custom_emoji_id),keyboard_style:values.keyboard_style==='default'?null:values.keyboard_style},user.id,action==='update'?id.parse(data.rid):undefined)
    }
   }else if(action==='delete'){
    const data=z.object({kind:kindSchema,action:z.literal('delete'),rid:id}).strict().parse(body);result=await service.remove(kind,data.rid,user.id)

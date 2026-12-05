@@ -15,7 +15,7 @@ test('PostgreSQL integration claims scheduled ads once and sends messages/photos
     pool = new pg.Pool({ connectionString, options: '-c search_path=' + schema + ' -c timezone=Asia/Shanghai' })
     await pool.query('CREATE TABLE t_telegram_bot(rid integer PRIMARY KEY,bot_token text NOT NULL,bot_username text,bot_admin_username text)')
     await pool.query('CREATE TABLE t_telegram_bot_ad(rid integer PRIMARY KEY,bot_rid integer NOT NULL,notice_cycle smallint NOT NULL,notice_obj varchar(200) NOT NULL,notice_photo varchar(500),notice_ad varchar(2000) NOT NULL,status smallint NOT NULL,last_notice_time timestamp)')
-    await pool.query('CREATE TABLE t_telegram_bot_keyboard(rid integer PRIMARY KEY,keyboard_type smallint NOT NULL,keyboard_name varchar(20) NOT NULL,keyboard_icon_custom_emoji_id varchar(64),inline_type smallint NOT NULL,keyboard_value varchar(500) NOT NULL,status smallint NOT NULL,seq_sn integer NOT NULL)')
+    await pool.query('CREATE TABLE t_telegram_bot_keyboard(rid integer PRIMARY KEY,keyboard_type smallint NOT NULL,keyboard_name varchar(20) NOT NULL,keyboard_icon_custom_emoji_id varchar(64),keyboard_style varchar(16),inline_type smallint NOT NULL,keyboard_value varchar(500) NOT NULL,status smallint NOT NULL,seq_sn integer NOT NULL)')
     await pool.query('CREATE TABLE t_telegram_bot_ad_keyboard(rid integer PRIMARY KEY,bot_rid integer NOT NULL,ad_rid integer NOT NULL,keyboard_rid integer NOT NULL)')
     await pool.query('CREATE TABLE t_telegram_bot_user(rid integer PRIMARY KEY,bot_rid integer NOT NULL,tg_uid bigint NOT NULL,status smallint NOT NULL)')
     await pool.query('CREATE TABLE t_transit_wallet(rid integer PRIMARY KEY,bot_rid integer NOT NULL,receive_wallet text NOT NULL,show_notes text)')
