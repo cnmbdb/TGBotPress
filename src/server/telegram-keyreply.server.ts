@@ -543,18 +543,24 @@ export async function handleTelegramKeywordReply(options: {
     }
   }
 
+  const keywordKeyboardStyleSql = `(SELECT COALESCE(relation.keyboard_style,k.keyboard_style)
+    FROM t_telegram_bot_keyreply_keyboard relation JOIN t_telegram_bot_keyboard k ON k.rid=relation.keyboard_rid
+    WHERE relation.bot_rid=$1 AND relation.keyreply_rid=$2 AND k.status=0
+      AND platform_plugin_config_effective('keyreply_keyboard',relation.bot_rid,relation.rid,NULL,NULL)
+      AND platform_plugin_config_effective('keyboard',0,k.rid,k.keyboard_name,NULL)
+    ORDER BY relation.update_time DESC NULLS LAST,relation.rid DESC LIMIT 1)`
   const keyboardResult = reply.opt_type === 2 || reply.opt_type === 5 || reply.opt_type === 6 || reply.opt_type === 7 || reply.opt_type === 8 || reply.opt_type === 9 || reply.opt_type === 10 || reply.opt_type === 11
     ? { rows: [] as KeyboardItem[] }
       : reply.opt_type === 3
       ? await options.pool.query<KeyboardItem>(`SELECT a.package_name AS keyboard_name,NULL::text AS keyboard_icon_custom_emoji_id,
-          2 AS keyboard_type,2 AS inline_type,a.callback_data AS keyboard_value,a.seq_sn
+          2 AS keyboard_type,2 AS inline_type,a.callback_data AS keyboard_value,${keywordKeyboardStyleSql} AS keyboard_style,a.seq_sn
         FROM t_energy_platform_bot b JOIN t_energy_platform_package a ON a.bot_rid=b.bot_rid
-        WHERE b.bot_rid=$1 AND b.status=0 AND a.status=0 ORDER BY a.seq_sn DESC`, [options.botRid])
+        WHERE b.bot_rid=$1 AND b.status=0 AND a.status=0 ORDER BY a.seq_sn DESC`, [options.botRid, reply.rid])
       : reply.opt_type === 4
         ? await options.pool.query<KeyboardItem>(`SELECT a.package_name AS keyboard_name,NULL::text AS keyboard_icon_custom_emoji_id,
-            2 AS keyboard_type,2 AS inline_type,a.callback_data AS keyboard_value,a.seq_sn
+            2 AS keyboard_type,2 AS inline_type,a.callback_data AS keyboard_value,${keywordKeyboardStyleSql} AS keyboard_style,a.seq_sn
           FROM t_premium_platform_package a JOIN t_premium_platform b ON b.rid=a.premium_platform_rid
-          WHERE a.bot_rid=$1 AND a.status=0 AND b.status=0 ORDER BY a.seq_sn DESC`, [options.botRid])
+          WHERE a.bot_rid=$1 AND a.status=0 AND b.status=0 ORDER BY a.seq_sn DESC`, [options.botRid, reply.rid])
       : await options.pool.query<KeyboardItem>(`SELECT k.keyboard_name,k.keyboard_icon_custom_emoji_id,k.keyboard_type,COALESCE(relation.keyboard_style,k.keyboard_style) AS keyboard_style,k.inline_type,k.keyboard_value,k.seq_sn
         FROM t_telegram_bot_keyreply_keyboard relation JOIN t_telegram_bot_keyboard k ON k.rid=relation.keyboard_rid
         WHERE relation.bot_rid=$1 AND relation.keyreply_rid=$2 AND k.status=0
