@@ -1,6 +1,6 @@
 {
   "name": "@tgbotpress/plugin-energy",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "type": "module",
   "publishConfig": {
     "registry": "https://registry.npmjs.org"
@@ -33,10 +33,14 @@
     "./poll.js": {
       "types": "./src/poll.d.ts",
       "import": "./src/poll.js"
-    }
+    },
+    "./admin-ui": "./src/admin-ui.js",
+    "./admin-ui.css": "./src/admin-ui.css"
   },
   "files": [
-    "src"
+    "src",
+    "ui-src",
+    "scripts"
   ],
   "engines": {
     "node": ">=22"
@@ -45,6 +49,13 @@
     "@tgbotpress/plugin-sdk": "^0.1.0"
   },
   "devDependencies": {
-    "@tgbotpress/plugin-sdk": "file:../plugin-sdk"
-  }
+    "@tgbotpress/plugin-sdk": "file:../plugin-sdk",
+    "@tailwindcss/node": "^4.3.3",
+    "@tailwindcss/oxide": "^4.3.3",
+    "esbuild": "^0.28.0"
+  },
+  "scripts": {
+    "build:ui": "node scripts/build-ui.mjs"
+  },
+  "tgbotpressAdminUiApi": 1
 }

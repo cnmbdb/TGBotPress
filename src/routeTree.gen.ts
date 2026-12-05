@@ -42,6 +42,7 @@ import { Route as ApiMonitorWalletsRouteImport } from './routes/api.monitor-wall
 import { Route as ApiNativeLoginRouteImport } from './routes/api.native-login'
 import { Route as ApiPasskeyAuthRouteImport } from './routes/api.passkey-auth'
 import { Route as ApiPasskeyManagementRouteImport } from './routes/api.passkey-management'
+import { Route as ApiPluginAdminUiRouteImport } from './routes/api.plugin-admin-ui'
 import { Route as ApiPluginConfigLinksRouteImport } from './routes/api.plugin-config-links'
 import { Route as ApiPluginMarketRouteImport } from './routes/api.plugin-market'
 import { Route as ApiPluginsRouteImport } from './routes/api.plugins'
@@ -285,6 +286,11 @@ const ApiPasskeyAuthRoute = ApiPasskeyAuthRouteImport.update({
 const ApiPasskeyManagementRoute = ApiPasskeyManagementRouteImport.update({
   id: '/api/passkey-management',
   path: '/api/passkey-management',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPluginAdminUiRoute = ApiPluginAdminUiRouteImport.update({
+  id: '/api/plugin-admin-ui',
+  path: '/api/plugin-admin-ui',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPluginConfigLinksRoute = ApiPluginConfigLinksRouteImport.update({
@@ -727,6 +733,7 @@ export interface FileRoutesByFullPath {
   '/api/native-login': typeof ApiNativeLoginRoute
   '/api/passkey-auth': typeof ApiPasskeyAuthRoute
   '/api/passkey-management': typeof ApiPasskeyManagementRoute
+  '/api/plugin-admin-ui': typeof ApiPluginAdminUiRoute
   '/api/plugin-config-links': typeof ApiPluginConfigLinksRoute
   '/api/plugin-market': typeof ApiPluginMarketRoute
   '/api/plugins': typeof ApiPluginsRoute
@@ -841,6 +848,7 @@ export interface FileRoutesByTo {
   '/api/native-login': typeof ApiNativeLoginRoute
   '/api/passkey-auth': typeof ApiPasskeyAuthRoute
   '/api/passkey-management': typeof ApiPasskeyManagementRoute
+  '/api/plugin-admin-ui': typeof ApiPluginAdminUiRoute
   '/api/plugin-config-links': typeof ApiPluginConfigLinksRoute
   '/api/plugin-market': typeof ApiPluginMarketRoute
   '/api/plugins': typeof ApiPluginsRoute
@@ -956,6 +964,7 @@ export interface FileRoutesById {
   '/api/native-login': typeof ApiNativeLoginRoute
   '/api/passkey-auth': typeof ApiPasskeyAuthRoute
   '/api/passkey-management': typeof ApiPasskeyManagementRoute
+  '/api/plugin-admin-ui': typeof ApiPluginAdminUiRoute
   '/api/plugin-config-links': typeof ApiPluginConfigLinksRoute
   '/api/plugin-market': typeof ApiPluginMarketRoute
   '/api/plugins': typeof ApiPluginsRoute
@@ -1072,6 +1081,7 @@ export interface FileRouteTypes {
     | '/api/native-login'
     | '/api/passkey-auth'
     | '/api/passkey-management'
+    | '/api/plugin-admin-ui'
     | '/api/plugin-config-links'
     | '/api/plugin-market'
     | '/api/plugins'
@@ -1186,6 +1196,7 @@ export interface FileRouteTypes {
     | '/api/native-login'
     | '/api/passkey-auth'
     | '/api/passkey-management'
+    | '/api/plugin-admin-ui'
     | '/api/plugin-config-links'
     | '/api/plugin-market'
     | '/api/plugins'
@@ -1300,6 +1311,7 @@ export interface FileRouteTypes {
     | '/api/native-login'
     | '/api/passkey-auth'
     | '/api/passkey-management'
+    | '/api/plugin-admin-ui'
     | '/api/plugin-config-links'
     | '/api/plugin-market'
     | '/api/plugins'
@@ -1415,6 +1427,7 @@ export interface RootRouteChildren {
   ApiNativeLoginRoute: typeof ApiNativeLoginRoute
   ApiPasskeyAuthRoute: typeof ApiPasskeyAuthRoute
   ApiPasskeyManagementRoute: typeof ApiPasskeyManagementRoute
+  ApiPluginAdminUiRoute: typeof ApiPluginAdminUiRoute
   ApiPluginConfigLinksRoute: typeof ApiPluginConfigLinksRoute
   ApiPluginMarketRoute: typeof ApiPluginMarketRoute
   ApiPluginsRoute: typeof ApiPluginsRoute
@@ -1727,6 +1740,13 @@ declare module '@tanstack/react-router' {
       path: '/api/passkey-management'
       fullPath: '/api/passkey-management'
       preLoaderRoute: typeof ApiPasskeyManagementRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/plugin-admin-ui': {
+      id: '/api/plugin-admin-ui'
+      path: '/api/plugin-admin-ui'
+      fullPath: '/api/plugin-admin-ui'
+      preLoaderRoute: typeof ApiPluginAdminUiRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/plugin-config-links': {
@@ -2319,6 +2339,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiNativeLoginRoute: ApiNativeLoginRoute,
   ApiPasskeyAuthRoute: ApiPasskeyAuthRoute,
   ApiPasskeyManagementRoute: ApiPasskeyManagementRoute,
+  ApiPluginAdminUiRoute: ApiPluginAdminUiRoute,
   ApiPluginConfigLinksRoute: ApiPluginConfigLinksRoute,
   ApiPluginMarketRoute: ApiPluginMarketRoute,
   ApiPluginsRoute: ApiPluginsRoute,

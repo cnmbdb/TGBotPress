@@ -1,3 +1,5 @@
 # @tgbotpress/plugin-energy
 
 Energy management plugin package. The `./initialize` entry seeds safe, disabled starter configuration into an empty energy setup when the host starts with this package version. It creates no fabricated orders, trades, users, wallet addresses, credentials, grants, or chain activity. The `./units`, `./poll`, and `./nl-api` entries provide shared business rules and API contracts.
+
+The nine energy admin pages live in `ui-src`. `npm run build:ui` creates the versioned browser JavaScript and CSS shipped in this package. Hosts implementing admin UI bridge version 1 serve these files from the active plugin package after authentication. Updating a package takes effect when the host activates the persisted override on restart. Changes to bridge imports require a compatible host before publishing.
