@@ -1,3 +1,3 @@
 # @tgbotpress/plugin-energy
 
-Energy management plugin package. The pure entries are `./units` for decimal energy amounts, `./poll` for wallet polling lower-bound timestamps, `./demo-data` for clearly marked, read-only examples used by empty energy management pages, and `./nl-api` for the shared API-user route and recharge request contract. The examples are never written to the database or used by workers. Platform APIs, encrypted credentials, Tron polling, order workers and Telegram notifications remain host-owned until their transaction and key-management contracts are migrated.
+Energy management plugin package. The `./initialize` entry seeds safe, disabled starter configuration into an empty energy setup when the host starts with this package version. It creates no fabricated orders, trades, users, wallet addresses, credentials, grants, or chain activity. The `./units`, `./poll`, and `./nl-api` entries provide shared business rules and API contracts.

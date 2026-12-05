@@ -139,6 +139,11 @@ export function energyPackageApi(request: Request) {
           }
         } else if (actionName === 'status') {
           const input = z.object({ action: z.literal('status'), rid: id, enabled: z.boolean() }).strict().parse(body)
+          if (input.enabled) {
+            const current = await client.query<{ trx_price: string }>('SELECT trx_price::text AS trx_price FROM t_energy_platform_package WHERE rid=$1 FOR UPDATE', [input.rid])
+            if (!current.rowCount) { await client.query('ROLLBACK'); return Response.json({ message: '套餐不存在' }, { status: 404, headers }) }
+            if (!validPrice(current.rows[0].trx_price, true)) { await client.query('ROLLBACK'); return Response.json({ message: '请先设置大于 0 的 TRX 售价后再启用套餐' }, { status: 400, headers }) }
+          }
           const updated = await client.query('UPDATE t_energy_platform_package SET status=$2,update_time=now() WHERE rid=$1 RETURNING rid', [input.rid, input.enabled ? 0 : 1])
           if (!updated.rowCount) { await client.query('ROLLBACK'); return Response.json({ message: '套餐不存在' }, { status: 404, headers }) }
           resourceId = input.rid; message = '套餐状态已更新'

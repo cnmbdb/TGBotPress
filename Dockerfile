@@ -28,7 +28,7 @@ COPY --from=build --chown=node:node /app/legacy ./legacy
 COPY --from=build --chown=node:node /app/scripts/migrate-production.mjs ./scripts/migrate-production.mjs
 COPY --from=build --chown=node:node /app/scripts/migration-readiness.mjs ./scripts/migration-readiness.mjs
 COPY --from=build --chown=node:node /app/scripts/legacy-db-initializer.mjs ./scripts/legacy-db-initializer.mjs
-COPY --chown=node:node scripts/start.mjs scripts/process-supervisor.mjs scripts/webhook-proxy.mjs scripts/builtin-plugin-overrides.mjs ./scripts/
+COPY --chown=node:node scripts/start.mjs scripts/process-supervisor.mjs scripts/webhook-proxy.mjs scripts/builtin-plugin-overrides.mjs scripts/initialize-energy-plugin.mjs ./scripts/
 USER node
 EXPOSE 8083 8084
 HEALTHCHECK --interval=15s --timeout=3s --start-period=30s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:8083/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
