@@ -46,7 +46,7 @@ test('support preflight shares the worker claim predicate and checks the enabled
   assert.ok(statement.includes("u.update_body #>> '{callback_query,data}'='aitrusteeshipupdate'"))
   assert.ok(statement.includes("u.update_body #>> '{callback_query,data}'='cancelaitrusteeshiprechargeunpaid'"))
   assert.ok(statement.includes("u.update_body #>> '{callback_query,data}'='重新选择套餐energy'"))
-  assert.ok(statement.includes("u.update_body #>> '{callback_query,data}' ~ '^energy_[0-9a-f]{32}$'"))
+  assert.ok(statement.includes("u.update_body #>> '{callback_query,data}' ~ '^energy_([0-9a-f]{32}|init_[1-9][0-9]*_(65k_1d|131k_3d))$'"))
   assert.ok(statement.includes('t_energy_platform_package p JOIN t_energy_platform_bot eb'))
 
   assert.ok(statement.includes("u.update_body #>> '{callback_query,data}' ~ '^aitrusteeship(recharge(trx|usdt)|recharge(trx|usdt)(10|100|500|1000|2000|5000))$'"))
@@ -78,7 +78,7 @@ test('energy platform package callback shows the active package and native purch
   const env = saveEnv()
   process.env.PLATFORM_TELEGRAM_ACTIONS = 'true'
   process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY = 'true'
-  const callbackData = 'energy_0123456789abcdef0123456789abcdef'
+  const callbackData = 'energy_init_7_65k_1d'
   const update = {
     rid: 9001, bot_rid: 7,
     update_body: { callback_query: {
@@ -104,14 +104,14 @@ test('energy platform package callback shows the active package and native purch
       return Response.json({ ok: true, result: { message_id: 43 } })
     } })
     assert.deepEqual(result, { skipped: false, processed: 1, failed: 0 })
-    assert.deepEqual(requests.map(row => row.method), ['sendPhoto'])
-    assert.equal(requests[0].payload.chat_id, '55')
-    assert.equal(requests[0].payload.photo, 'https://media.example.test/package.png')
-    assert.ok(requests[0].payload.caption.includes('付款说明：<b>保留格式</b>'))
-    assert.ok(requests[0].payload.caption.includes('能量 &lt;套餐&gt;'))
-    assert.ok(requests[0].payload.caption.includes('T&lt;Wallet&amp;&gt;'))
-    assert.ok(requests[0].payload.caption.includes('@alice&lt;&amp;'))
-    assert.deepEqual(requests[0].payload.reply_markup.inline_keyboard, [
+    assert.deepEqual(requests.map(row => row.method), ['answerCallbackQuery', 'sendPhoto'])
+    assert.equal(requests[1].payload.chat_id, '55')
+    assert.equal(requests[1].payload.photo, 'https://media.example.test/package.png')
+    assert.ok(requests[1].payload.caption.includes('付款说明：<b>保留格式</b>'))
+    assert.ok(requests[1].payload.caption.includes('能量 &lt;套餐&gt;'))
+    assert.ok(requests[1].payload.caption.includes('T&lt;Wallet&amp;&gt;'))
+    assert.ok(requests[1].payload.caption.includes('@alice&lt;&amp;'))
+    assert.deepEqual(requests[1].payload.reply_markup.inline_keyboard, [
       [{ text: 'TRX 余额购买', callback_data: 'balancebuytrx81' }, { text: 'USDT 余额购买', callback_data: 'balancebuyusd81' }],
       [{ text: '🔄重新选择套餐', callback_data: '/buyenergy' }],
     ])

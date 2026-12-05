@@ -114,6 +114,7 @@ import { Route as ConsoleTransitWalletblackRouteImport } from './routes/console.
 import { Route as ConsoleTransitWalletcoinsRouteImport } from './routes/console.transit-walletcoins'
 import { Route as ConsoleUsersRouteImport } from './routes/console.users'
 import { Route as MigrationBotsRouteImport } from './routes/migration.bots'
+import { Route as StorageSplatRouteImport } from './routes/storage.$'
 import { Route as ApiAuthCallbackRouteImport } from './routes/api.auth.callback'
 import { Route as ApiAuthLogoutRouteImport } from './routes/api.auth.logout'
 import { Route as ApiAuthStartRouteImport } from './routes/api.auth.start'
@@ -655,6 +656,11 @@ const MigrationBotsRoute = MigrationBotsRouteImport.update({
   path: '/migration/bots',
   getParentRoute: () => rootRouteImport,
 } as any)
+const StorageSplatRoute = StorageSplatRouteImport.update({
+  id: '/storage/$',
+  path: '/storage/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthCallbackRoute = ApiAuthCallbackRouteImport.update({
   id: '/api/auth/callback',
   path: '/api/auth/callback',
@@ -793,6 +799,7 @@ export interface FileRoutesByFullPath {
   '/console/transit-walletcoins': typeof ConsoleTransitWalletcoinsRoute
   '/console/users': typeof ConsoleUsersRoute
   '/migration/bots': typeof MigrationBotsRoute
+  '/storage/$': typeof StorageSplatRoute
   '/api/auth/callback': typeof ApiAuthCallbackRoute
   '/api/auth/logout': typeof ApiAuthLogoutRoute
   '/api/auth/start': typeof ApiAuthStartRoute
@@ -906,6 +913,7 @@ export interface FileRoutesByTo {
   '/console/transit-walletcoins': typeof ConsoleTransitWalletcoinsRoute
   '/console/users': typeof ConsoleUsersRoute
   '/migration/bots': typeof MigrationBotsRoute
+  '/storage/$': typeof StorageSplatRoute
   '/api/auth/callback': typeof ApiAuthCallbackRoute
   '/api/auth/logout': typeof ApiAuthLogoutRoute
   '/api/auth/start': typeof ApiAuthStartRoute
@@ -1020,6 +1028,7 @@ export interface FileRoutesById {
   '/console/transit-walletcoins': typeof ConsoleTransitWalletcoinsRoute
   '/console/users': typeof ConsoleUsersRoute
   '/migration/bots': typeof MigrationBotsRoute
+  '/storage/$': typeof StorageSplatRoute
   '/api/auth/callback': typeof ApiAuthCallbackRoute
   '/api/auth/logout': typeof ApiAuthLogoutRoute
   '/api/auth/start': typeof ApiAuthStartRoute
@@ -1135,6 +1144,7 @@ export interface FileRouteTypes {
     | '/console/transit-walletcoins'
     | '/console/users'
     | '/migration/bots'
+    | '/storage/$'
     | '/api/auth/callback'
     | '/api/auth/logout'
     | '/api/auth/start'
@@ -1248,6 +1258,7 @@ export interface FileRouteTypes {
     | '/console/transit-walletcoins'
     | '/console/users'
     | '/migration/bots'
+    | '/storage/$'
     | '/api/auth/callback'
     | '/api/auth/logout'
     | '/api/auth/start'
@@ -1361,6 +1372,7 @@ export interface FileRouteTypes {
     | '/console/transit-walletcoins'
     | '/console/users'
     | '/migration/bots'
+    | '/storage/$'
     | '/api/auth/callback'
     | '/api/auth/logout'
     | '/api/auth/start'
@@ -1475,6 +1487,7 @@ export interface RootRouteChildren {
   ConsoleTransitWalletcoinsRoute: typeof ConsoleTransitWalletcoinsRoute
   ConsoleUsersRoute: typeof ConsoleUsersRoute
   MigrationBotsRoute: typeof MigrationBotsRoute
+  StorageSplatRoute: typeof StorageSplatRoute
   ApiAuthCallbackRoute: typeof ApiAuthCallbackRoute
   ApiAuthLogoutRoute: typeof ApiAuthLogoutRoute
   ApiAuthStartRoute: typeof ApiAuthStartRoute
@@ -2220,6 +2233,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MigrationBotsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/storage/$': {
+      id: '/storage/$'
+      path: '/storage/$'
+      fullPath: '/storage/$'
+      preLoaderRoute: typeof StorageSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/auth/callback': {
       id: '/api/auth/callback'
       path: '/api/auth/callback'
@@ -2371,6 +2391,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConsoleTransitWalletcoinsRoute: ConsoleTransitWalletcoinsRoute,
   ConsoleUsersRoute: ConsoleUsersRoute,
   MigrationBotsRoute: MigrationBotsRoute,
+  StorageSplatRoute: StorageSplatRoute,
   ApiAuthCallbackRoute: ApiAuthCallbackRoute,
   ApiAuthLogoutRoute: ApiAuthLogoutRoute,
   ApiAuthStartRoute: ApiAuthStartRoute,
