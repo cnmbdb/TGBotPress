@@ -109,12 +109,15 @@ plugin-example/
 | --- | --- | --- |
 | 内置模块 | `src/plugins/catalog.ts`、`src/plugins/registry.server.ts` | ID、依赖、状态与实际宿主接线一致 |
 | 后台导航 | `src/lib/plugin-navigation.ts`、`src/config/admin-navigation.ts` | 菜单权限与插件状态；隐藏菜单不等于禁止 API |
+| 插件后台页面 | `src/components/plugin-admin-page.tsx`、`src/server/plugin-admin-ui.server.ts` | npm 包需导出 `./admin-ui` 和可选 `./admin-ui.css`，声明 `tgbotpressAdminUiApi: 1`，页面通过宿主桥接使用 React 与后台组件 |
 | HTTP API | `src/routes/`、`src/server/` | 身份、角色、来源校验、参数及失败响应 |
 | 后台任务 | `src/server/platform-worker.server.ts`、`src/worker/` | 租约、幂等、并发、停用和排空 |
 | 机器人配置 | `src/plugins/plugin-config-links.server.ts` | 自动及人工归属、共享配置、恢复与刷新 |
 | 数据结构 | `migrations/` | 新旧版本兼容、备份、失败恢复、数据保留 |
 
 现有模块的目录声明和包入口可以作为参考；请继续追踪实际调用者和集成测试，不要把声明当作运行时注册。
+
+内置插件可把后台页面源码放在包内并发布版本化浏览器入口。首次接入某个插件时仍需由镜像提供静态菜单路由与权限声明；路由打开时，宿主依据插件目录和用户可访问的菜单路由鉴权，再从当前激活的 npm 包读取页面脚本和样式。更新插件包后，宿主启动时切换活动包，之后打开页面即可读取新版资源，无需再次编译宿主前端。前端模块使用 `globalThis.__TGBOTPRESS_PLUGIN_UI_V1__` 提供的运行时桥接，避免在插件包中重复打包 React；扩展桥接版本前需保持旧插件兼容。
 
 ## 测试和发布步骤
 
