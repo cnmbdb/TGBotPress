@@ -30,7 +30,15 @@ try {
         services.push(['monitor-wallet-worker', ['.output/monitor-wallet-worker.mjs'], { ...process.env, PLATFORM_MONITOR_WALLET_WORKER_ENABLED: '1' }])
       }
 
-      const result = await supervisor.runGroup(services.map(([label, args, env]) => ({ label, args, env })))
+      const result = await supervisor.runGroup(
+        services.map(([label, args, env]) => ({ label, args, env, reloadOnPluginUpdate: label !== 'webhook-proxy' })),
+        {
+          onPluginRuntimeReload: async ({ pluginId }) => {
+            console.info(`Reloading built-in plugin runtime for ${pluginId} inside the existing container`)
+            await activateBuiltinPackageOverrides()
+          },
+        },
+      )
       if (result.exitCode) process.exitCode = result.exitCode
     }
   }
