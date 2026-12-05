@@ -1,4 +1,3 @@
-const transitKeywords = ['闪兑trx', 'usdt兑trx', 'trx兑换', '换trx', '闪兑', 'trx', 'z0']
 const transitPlaceholders = /\$\{(?:trxusdtrate|trxusdtwallet|trxusdtshownotes|trx10usdtrate|trx100usdtrate|trx1000usdtrate)\}/iu
 const transitText = /24小时自动兑换地址|进\s*u\s*即兑|全自动返\s*trx|只支持\s*1\s*usdt|请勿.*(?:交易所|中心化钱包)|实时汇率/iu
 const transitCallbacks = /^z[0-3]$/iu
@@ -10,9 +9,6 @@ export function transitPluginConfigTargets(type, config = {}) {
   if (type === 'keyboard' && ['闪兑trx', 'trx兑换', '欧意汇率'].some(value => name.includes(value.toLowerCase()))) return ['transit']
   if (type !== 'keyreply') return []
   if ([8, 9].includes(optType)) return ['transit']
-  const content = String(config.reply_content ?? '')
-  if (transitPlaceholders.test(content) || transitText.test(content)) return ['transit']
-  if (optType === 1 && name.split(',').some(value => transitKeywords.includes(value.replace(/[💹🏧]/gu, '').trim()))) return ['transit']
   return []
 }
 

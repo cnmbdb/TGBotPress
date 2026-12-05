@@ -2,10 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { filterTransitReplyMarkup, renderTransitSharedReply, transitPluginConfigTargets } from '../src/config-links.js'
 
-test('transit package owns its command, keyboard, and keyreply matching rules', () => {
+test('transit package links only transit-specific commands, keyboards, and reply types', () => {
   assert.deepEqual(transitPluginConfigTargets('command', { command: 'TRX' }), ['transit'])
   assert.deepEqual(transitPluginConfigTargets('keyboard', { keyboard_name: '闪兑TRX' }), ['transit'])
-  assert.deepEqual(transitPluginConfigTargets('keyreply', { opt_type: 1, monitor_word: '帮助,/start', reply_content: '地址：${trxusdtwallet}' }), ['transit'])
+  assert.deepEqual(transitPluginConfigTargets('keyreply', { opt_type: 1, monitor_word: '闪兑TRX,兑换', reply_content: '地址：${trxusdtwallet}' }), [])
   assert.deepEqual(transitPluginConfigTargets('keyreply', { opt_type: 1, monitor_word: 'help', reply_content: 'Hello' }), [])
 })
 

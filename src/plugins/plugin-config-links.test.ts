@@ -14,15 +14,15 @@ function fixture(options: { state?: string; targets?: string[]; manual?: boolean
   }
 }
 
-test('transit npm config rules link shared keyword replies and lifecycle-gate transit-only replies', async () => {
+test('generic keyword replies stay shared even when their content mentions transit values', async () => {
   const enabled = fixture({ state: 'active' })
   const enabledReply = await annotatePluginConfigRows(enabled.pool as never, 'keyreply', [{ rid: 7, bot_rid: 4, monitor_word: '帮助,/start', opt_type: 1, reply_content: '地址 ${trxusdtwallet}' }])
-  assert.deepEqual(enabledReply[0].plugin_ids, ['transit'])
+  assert.deepEqual(enabledReply[0].plugin_ids, [])
   assert.equal(enabledReply[0].plugin_effective, true)
 
   const draining = fixture({ state: 'draining' })
   const drainingReply = await annotatePluginConfigRows(draining.pool as never, 'keyreply', [{ rid: 7, bot_rid: 4, monitor_word: '帮助,/start', opt_type: 1, reply_content: '地址 ${trxusdtwallet}' }])
-  assert.equal(drainingReply[0].plugin_effective, false)
+  assert.equal(drainingReply[0].plugin_effective, true)
 })
 
 test('shared keyreply stays effective through energy while transit-specific content is plugin-filtered', async () => {
