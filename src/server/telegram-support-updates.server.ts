@@ -10,7 +10,6 @@ import { analyzeMessage } from './moderation-scan.server'
 import { telegramCalculatorReply } from './telegram-calculator'
 import { handleTelegramKeywordReply, telegramKeyreplyClaimable, telegramKeyreplyClaimPredicate } from './telegram-keyreply.server'
 import { energyBalancePurchaseCallback, energyBalancePurchaseClaimPredicate, energyBalancePurchaseReplyClaimPredicate, handleEnergyBalancePurchaseCallback } from './telegram-energy-balance-purchases.server'
-import { energyBalancePaymentOptions } from '@tgbotpress/plugin-energy/payment-options'
 import { handleTelegramEnergyBishuBind, telegramEnergyBishuBindClaimPredicate } from './telegram-energy-bishu-bind.server'
 import { handleTelegramExchangeRate, telegramExchangeRateClaimPredicate } from './telegram-exchange-rate.server'
 import { telegramTradeStatisticsClaimPredicate, telegramTradeStatisticsMessage } from './telegram-trade-statistics.server'
@@ -1837,7 +1836,7 @@ async function handleEnergyPlatformPackageCallback(pool: Database, fetcher: type
   if (selected.callback.id != null) await tg(fetcher, token, 'answerCallbackQuery', { callback_query_id: String(selected.callback.id) })
   const result = await pool.query<{ rid: number; package_name: string; energy_amount: number; trx_price: string; usdt_price: string; show_notes: string | null; receive_wallet: string | null; package_pic: string | null }>('SELECT p.rid,p.package_name,p.energy_amount,p.trx_price::text AS trx_price,p.usdt_price::text AS usdt_price,p.show_notes,p.package_pic,b.receive_wallet\n    FROM t_energy_platform_package p JOIN t_energy_platform_bot b ON b.bot_rid=p.bot_rid\n    WHERE p.bot_rid=$1 AND p.callback_data=$2 AND p.status=0 AND b.status=0 LIMIT 1', [botRid, selected.data])
   const packageData = result.rows[0]
-  const paymentOptions = packageData ? energyBalancePaymentOptions({ trxPrice: packageData.trx_price, usdtPrice: packageData.usdt_price }) : []
+  const paymentOptions = packageData ? await availableEnergyBalancePaymentOptions(packageData.trx_price, packageData.usdt_price) : []
   const replyMarkup = { inline_keyboard: [
     ...paymentOptions.map(option => [{ text: option.label, callback_data: `balancebuy${option.payment}${packageData!.rid}` }]),
     [{ text: '🔄重新选择套餐', callback_data: '/buyenergy' }],
@@ -2624,6 +2623,23 @@ function scaledUnits(value: unknown, scale: number): bigint | null {
   return BigInt(match[1]) * 10n ** BigInt(scale) + BigInt((match[2] ?? '').padEnd(scale, '0') || '0')
 }
 function moneyText(cents: bigint) { return `${cents / 100n}.${String(cents % 100n).padStart(2, '0')}` }
+function fallbackEnergyBalancePaymentOptions(trxPrice: string, usdtPrice: string) {
+  const positive = (value: string) => { const match = /^(0|[1-9]\d{0,11})(?:\.(\d{1,2}))?$/u.exec(value.trim()); return Boolean(match && BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0') || '0') > 0n) }
+  return [
+    ...(positive(trxPrice) ? [{ payment: 'trx' as const, label: 'TRX 余额购买' }] : []),
+    ...(positive(usdtPrice) ? [{ payment: 'usd' as const, label: 'USDT 余额购买' }] : []),
+  ]
+}
+async function availableEnergyBalancePaymentOptions(trxPrice: string, usdtPrice: string) {
+  try {
+    const plugin = await import('@tgbotpress/plugin-energy/payment-options')
+    return plugin.energyBalancePaymentOptions({ trxPrice, usdtPrice })
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code
+    if (code === 'ERR_PACKAGE_PATH_NOT_EXPORTED' || code === 'ERR_MODULE_NOT_FOUND') return fallbackEnergyBalancePaymentOptions(trxPrice, usdtPrice)
+    throw error
+  }
+}
 function balanceText(value: unknown) {
   const micros = scaledUnits(value, 6)
   if (micros == null) return '0.00'
