@@ -437,6 +437,7 @@ test('native opt_type 8 renders escaped account identity, balances, and top-up b
   const pool = { query: async (sql: string) => {
     if (sql.startsWith('SELECT kr.rid')) return { rows: [{ rid: 14, bot_token: '12345:Abcdefghijklmnopqrstuvwxyz_123', bot_username: 'sample_bot', bot_admin_username: '@support_bot', opt_type: 8, monitor_word: '个人中心', reply_photo: null, reply_content: '欢迎' }] }
     if (sql.startsWith('SELECT cash_trx')) return { rows: [{ cash_trx: '20.250000', cash_usdt: '5.750000' }] }
+    if (sql.includes("plugin_id='transit'")) return { rows: [{ state: 'draining' }] }
     if (sql.includes("plugin_id='transit'")) return { rows: [{ state: 'active' }] }
     throw new Error('unexpected query: ' + sql)
   } }

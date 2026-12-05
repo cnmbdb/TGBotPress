@@ -262,6 +262,13 @@ export async function handleTelegramKeywordReply(options: {
   if (!reply || (reply.opt_type !== 2 && reply.opt_type !== 9 && reply.opt_type !== 10 && reply.opt_type !== 11 && !reply.reply_content)) return false
 
   let content = reply.opt_type === 2 ? telegramReplyIdContent(options.message) : normalizedReply(reply.reply_content)
+  const transitConfigured = transitPluginConfigTargets('keyreply', reply).includes('transit')
+  let transitEnabled = true
+  if (transitConfigured) {
+    const lifecycle = await options.pool.query<{ state: string }>("SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id='transit'")
+    transitEnabled = !lifecycle.rows[0] || lifecycle.rows[0].state === 'active'
+    content = renderTransitSharedReply(content, transitEnabled)
+  }
   if (/\$\{(?:trxusdtrate|trxusdtwallet|tgbotadmin|trxusdtshownotes|tgbotname|trx10usdtrate|trx100usdtrate|trx1000usdtrate)\}/u.test(content)) {
     const wallet = await options.pool.query<{ exchange_rate: string | number; receive_wallet: string; show_notes: string | null }>(`SELECT c.exchange_rate,w.receive_wallet,w.show_notes
       FROM t_transit_wallet_coin c JOIN t_transit_wallet w ON w.rid=c.transit_wallet_id
@@ -279,15 +286,9 @@ export async function handleTelegramKeywordReply(options: {
     }
     content = content.replace(/\$\{([^}]+)\}/gu, (match, key: string) => key in values ? htmlEscape(values[key]) : match)
   }
-  const transitConfigured = transitPluginConfigTargets('keyreply', reply).includes('transit')
-  let transitEnabled = true
-  if (transitConfigured) {
-    const lifecycle = await options.pool.query<{ state: string }>("SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id='transit'")
-    transitEnabled = !lifecycle.rows[0] || lifecycle.rows[0].state === 'active'
-  }
-
   let dynamicReplyMarkup: Record<string, unknown> | undefined
   if (reply.opt_type === 9) {
+    if (transitConfigured && !transitEnabled) return false
     if (options.callbackId) await sendTelegram(options.fetcher, reply.bot_token, 'answerCallbackQuery', { callback_query_id: options.callbackId })
     const result = await queryOkxC2c(options.fetcher, messageText)
     content = `${options.callbackData ? `@${options.callbackUsername || '-'}\n` : ''}${result.content}`
@@ -590,10 +591,9 @@ export async function handleTelegramKeywordReply(options: {
     replyMarkup = await appendCloneProxyButton(options.pool, options.botRid, options.message.chat.type, replyMarkup)
   }
   if (transitConfigured || transitKeyboard) {
-    content = renderTransitSharedReply(content, transitEnabled)
-    if (!content.trim()) return false
     replyMarkup = filterTransitReplyMarkup(replyMarkup, transitEnabled)
   }
+  if (!content.trim()) return false
   if (replyMarkup) payload.reply_markup = replyMarkup
 
   const photo = reply.opt_type === 2 || reply.opt_type === 10 || ([5, 6, 7, 8].includes(reply.opt_type) && options.message.chat.type !== 'private') ? null : reply.reply_photo
