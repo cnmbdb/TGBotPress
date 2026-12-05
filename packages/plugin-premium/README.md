@@ -83,6 +83,8 @@ export function PremiumPlatformsRoute() {
 
 ## 开发约定
 
+会员插件声明命令、键盘、关键词回复及其键盘关联。宿主通过插件生命周期控制这些配置的实际使用；共享配置在其他关联插件仍启用时继续生效。启停后由宿主刷新 Telegram 命令。键盘和自定义关键词可在机器人配置中手动关联会员插件。
+
 业务 TypeScript 源文件位于 `src/*.source.ts`，页面源文件位于 `src/admin-pages.*.tsx`。运行 `npm run build` 会生成包导出的 ESM `*.js` 和类型声明 `*.d.ts`；运行 `npm run typecheck` 检查包内源文件；`npm test` 验证 Stars 履约和暂停恢复边界。发布工作流会运行这些检查后再打包。宿主适配器应继续注入所有涉及密钥、数据库、API key 和支付的能力。
 
 ## 发布

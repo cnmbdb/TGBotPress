@@ -26,7 +26,7 @@ export const adminMenu = {
 
 export const manifest = {
   id: 'premium',
-  version: '0.1.1',
+  version: '0.1.2',
   hostRange: '>=1.0.0 <2.0.0',
   sdkVersion: '0.1.0',
   name: '会员管理',
@@ -36,7 +36,7 @@ export const manifest = {
   apiRoutes: ['/api/premium-platforms', '/api/premium-packages', '/api/premium-orders', '/api/premium-trades'],
   tasks: ['premiumwalletusdttrade', 'sendpremiumtgmessage', 'tgpremium'],
   drainTasks: ['sendpremiumtgmessage', 'tgpremium'],
-  configTypes: ['command', 'keyreply', 'keyreply_keyboard'],
+  configTypes: ['command', 'keyboard', 'keyreply', 'keyreply_keyboard'],
   lifecycleBlockerSql,
   adminMenu,
   automaticConfigLinks: {
