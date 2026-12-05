@@ -46,10 +46,10 @@ test('broadcasts direct and active users with template and keyboard via injected
   }, release() {} }
   const pool = { connect: async () => client, query: async (sql: string, values?: unknown[]) => {
     if (sql.includes('FROM t_telegram_bot_ad a')) return { rows: values?.[0] === 0 ? [ad] : [], rowCount: values?.[0] === 0 ? 1 : 0 }
-    if (sql.includes('FROM t_telegram_bot_ad_keyboard a')) return { rows: [
+    if (sql.includes('FROM t_telegram_bot_ad_keyboard a')) { assert.match(sql, /platform_plugin_config_effective\('keyboard'/); return { rows: [
       { keyboard_name: 'Open', keyboard_icon_custom_emoji_id: '12345', keyboard_type: 2, inline_type: 1, keyboard_value: 'https://example.test' },
       { keyboard_name: 'Help', keyboard_icon_custom_emoji_id: null, keyboard_type: 2, inline_type: 2, keyboard_value: 'help' },
-    ], rowCount: 2 }
+    ], rowCount: 2 } }
     if (sql.includes('FROM t_transit_wallet_coin a')) return { rows: [{ exchange_rate: '2.50', receive_wallet: 'TWallet', show_notes: 'Notice' }], rowCount: 1 }
     if (sql.includes('FROM t_telegram_bot_user')) return { rows: [{ tg_uid: '555' }, { tg_uid: '666' }], rowCount: 2 }
     throw new Error('unexpected query')

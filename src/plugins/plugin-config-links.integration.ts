@@ -23,7 +23,7 @@ test('plugin configuration links preserve manual status and combine active share
     await isolated.query("INSERT INTO t_platform_plugin_lifecycle(plugin_id,state) VALUES ('energy','active'),('transit','active'),('premium','active'),('shop','active'),('cloneproxy','active'),('monitor','active')")
     await isolated.query("CREATE TABLE t_telegram_bot_command(rid serial primary key,bot_rid bigint not null,command text not null,description text not null default '',command_type integer not null default 1,seq_sn integer not null default 0,status integer not null default 0)")
     await isolated.query('CREATE TABLE t_telegram_bot_keyreply(rid serial primary key,bot_rid bigint not null,monitor_word text not null,opt_type integer not null,status integer not null default 0)')
-    await isolated.query('CREATE TABLE t_telegram_bot_keyboard(rid serial primary key,keyboard_name text not null,status integer not null default 0)')
+    await isolated.query("CREATE TABLE t_telegram_bot_keyboard(rid serial primary key,keyboard_name text not null,status integer not null default 0,keyboard_type integer not null default 2,inline_type integer not null default 2,keyboard_value text not null default '')")
     await isolated.query('CREATE TABLE t_telegram_bot_keyreply_keyboard(rid serial primary key,bot_rid bigint not null,keyreply_rid bigint not null,keyboard_rid bigint not null)')
     await isolated.query('CREATE TABLE t_telegram_bot_ad_keyboard(rid serial primary key,bot_rid bigint not null,keyboard_rid bigint not null)')
     await isolated.query('CREATE TABLE t_platform_audit_log(admin_id text,action text,resource_id bigint)')
@@ -32,6 +32,12 @@ test('plugin configuration links preserve manual status and combine active share
     await isolated.query("INSERT INTO t_telegram_bot_keyboard(keyboard_name,status) VALUES ('能量菜单',0),('克隆/代理',0)")
     await isolated.query('INSERT INTO t_telegram_bot_keyreply_keyboard(bot_rid,keyreply_rid,keyboard_rid) VALUES (9,1,1),(9,4,2)')
     await isolated.query(await readFile(new URL('../../migrations/028-plugin-telegram-config-links.sql',import.meta.url),'utf8'))
+    await isolated.query(await readFile(new URL('../../migrations/040-premium-config-links.sql',import.meta.url),'utf8'))
+
+    await isolated.query("INSERT INTO t_telegram_bot_command(bot_rid,command,description,command_type) VALUES (9,'buypremium','Membership',1)")
+    await isolated.query("INSERT INTO t_telegram_bot_keyreply(bot_rid,monitor_word,opt_type) VALUES (9,'购买会员',4),(9,'/buypremium',1)")
+    await isolated.query("INSERT INTO t_telegram_bot_keyboard(keyboard_name,keyboard_value) VALUES ('会员按钮','premium_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')")
+    await isolated.query('INSERT INTO t_telegram_bot_keyreply_keyboard(bot_rid,keyreply_rid,keyboard_rid) VALUES (9,5,3)')
 
     const targets=async(type:string,bot:number,rid:number,name:string|null,opt:number|null)=>{const result=await isolated.query<{targets:string[]}>('SELECT platform_plugin_config_targets($1,$2,$3,$4,$5) AS targets',[type,bot,rid,name,opt]);return result.rows[0].targets.sort()}
     const effective=async(type:string,bot:number,rid:number,name:string|null,opt:number|null)=>{const result=await isolated.query<{effective:boolean}>('SELECT platform_plugin_config_effective($1,$2,$3,$4,$5) AS effective',[type,bot,rid,name,opt]);return result.rows[0].effective}
@@ -40,6 +46,23 @@ test('plugin configuration links preserve manual status and combine active share
     assert.deepEqual(await targets('keyreply',9,2,'个人中心',8),['energy','premium','transit'])
     assert.deepEqual(await targets('keyboard',0,1,'能量菜单',null),['energy'])
     assert.deepEqual(await targets('keyreply_keyboard',9,1,null,null),['energy'])
+    assert.deepEqual(await targets('command',9,3,'buypremium',null),['premium'])
+    assert.deepEqual(await targets('keyreply',9,5,'购买会员',4),['premium'])
+    assert.deepEqual(await targets('keyreply',9,6,'/buypremium',1),['premium'])
+    assert.deepEqual(await targets('keyboard',0,3,'会员按钮',null),['premium'])
+    assert.deepEqual(await targets('keyreply_keyboard',9,3,null,null),['premium'])
+    await isolated.query("UPDATE t_platform_plugin_lifecycle SET state='draining' WHERE plugin_id='premium'")
+    for (const [type,bot,rid,name,opt] of [['command',9,3,'buypremium',null],['keyreply',9,5,'购买会员',4],['keyreply',9,6,'/buypremium',1],['keyboard',0,3,'会员按钮',null],['keyreply_keyboard',9,3,null,null]] as const) assert.equal(await effective(type,bot,rid,name,opt),false,`${type} stops with premium`)
+    await enqueuePluginConfigRefresh(isolated,'premium')
+    const premiumCalls:Array<{commands:Array<{command:string}>}>=[]
+    await syncPluginConfigRefresh({pool:isolated,enabled:true,dependencies:{telegram:async(_token,_method,payload)=>{premiumCalls.push(payload as {commands:Array<{command:string}>});return{}},invalidate:async()=>{}}})
+    assert.ok(premiumCalls.every(call=>!call.commands.some(command=>command.command==='buypremium')))
+    await isolated.query("UPDATE t_platform_plugin_lifecycle SET state='active' WHERE plugin_id='premium'")
+    for (const [type,bot,rid,name,opt] of [['command',9,3,'buypremium',null],['keyreply',9,5,'购买会员',4],['keyboard',0,3,'会员按钮',null],['keyreply_keyboard',9,3,null,null]] as const) assert.equal(await effective(type,bot,rid,name,opt),true,`${type} resumes with premium`)
+    await enqueuePluginConfigRefresh(isolated,'premium')
+    premiumCalls.length=0
+    await syncPluginConfigRefresh({pool:isolated,enabled:true,dependencies:{telegram:async(_token,_method,payload)=>{premiumCalls.push(payload as {commands:Array<{command:string}>});return{}},invalidate:async()=>{}}})
+    assert.ok(premiumCalls.some(call=>call.commands.some(command=>command.command==='buypremium')))
     assert.equal(await effective('command',9,1,'buyenergy',null),true)
     assert.equal(await effective('command',9,2,'start',null),true)
     assert.equal(await effective('keyreply',9,3,'普通共享回复',1),true)

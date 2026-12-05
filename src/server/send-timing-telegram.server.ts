@@ -107,7 +107,7 @@ async function readKeyboard(pool: Database, ad: Ad) {
   return (await pool.query<Keyboard>(
     'SELECT b.keyboard_name,b.keyboard_icon_custom_emoji_id,b.keyboard_type,b.inline_type,b.keyboard_value ' +
     'FROM t_telegram_bot_ad_keyboard a JOIN t_telegram_bot_keyboard b ON a.keyboard_rid=b.rid ' +
-    'WHERE a.bot_rid=$1 AND a.ad_rid=$2 AND b.status=0 ORDER BY b.seq_sn DESC', [ad.bot_rid, ad.rid],
+    "WHERE a.bot_rid=$1 AND a.ad_rid=$2 AND b.status=0 AND platform_plugin_config_effective('keyboard',0,b.rid,b.keyboard_name,NULL) ORDER BY b.seq_sn DESC", [ad.bot_rid, ad.rid],
   )).rows
 }
 async function readRateConfig(pool: Database, botRid: number) {

@@ -109,6 +109,32 @@ test('sends the configured welcome reply and keyboard after a verified join', as
   assert.deepEqual(calls[1].payload.reply_markup, { inline_keyboard: [[{ text: '打开面板', url: 'https://example.test' }]] })
 })
 
+test('welcome delivery excludes plugin-disabled replies and keyboards', async () => {
+  let active = false
+  const calls: Array<Record<string, unknown>> = []
+  const pool = { query: async (sql: string) => {
+    if (sql.startsWith('SELECT rid,reply_photo')) {
+      assert.match(sql, /platform_plugin_config_effective\('keyreply'/)
+      return { rows: [{ rid: 7, reply_photo: '', reply_content: '欢迎' }], rowCount: 1 }
+    }
+    if (sql.startsWith('SELECT b.keyboard_name')) {
+      assert.match(sql, /platform_plugin_config_effective\('keyreply_keyboard'/)
+      assert.match(sql, /platform_plugin_config_effective\('keyboard'/)
+      return { rows: active ? [{ keyboard_name: '会员', keyboard_icon_custom_emoji_id: null, keyboard_type: 2, inline_type: 2, keyboard_value: 'premium_' + 'a'.repeat(32) }] : [], rowCount: active ? 1 : 0 }
+    }
+    throw new Error('unexpected query: ' + sql)
+  } } as never
+  const run = () => sendVerifiedJoinNotification({ pool, botRid: 3, token: '12345:Abcdefghijklmnopqrstuvwxyz_123', bot: { bot_admin_username: null, bot_username: null }, chatId: '-1003', userId: '55', fetcher: async (input, init) => {
+    if (String(input).endsWith('/getChatMember')) return Response.json({ ok: true, result: { user: {} } })
+    calls.push(JSON.parse(String(init?.body))); return Response.json({ ok: true, result: true })
+  } })
+  await run()
+  active = true
+  await run()
+  assert.deepEqual(calls[0].reply_markup, { force_reply: false, input_field_placeholder: '' })
+  assert.deepEqual(calls[1].reply_markup, { inline_keyboard: [[{ text: '会员', callback_data: 'premium_' + 'a'.repeat(32) }]] })
+})
+
 test('does not send a configured welcome when no active welcome reply exists', async () => {
   const pool = { query: async (sql: string) => {
     if (sql.startsWith('SELECT rid,reply_photo')) return { rows: [], rowCount: 0 }

@@ -96,7 +96,10 @@ function chunks<T>(items: T[], size: number): T[][] {
 async function notificationMarkup(pool: Database, botRid: number, keyreplyRid: number): Promise<Record<string, unknown>> {
   const result = await pool.query<{ keyboard_name: string; keyboard_icon_custom_emoji_id: string | null; keyboard_type: number; inline_type: number; keyboard_value: string }>(`SELECT b.keyboard_name,b.keyboard_icon_custom_emoji_id,b.keyboard_type,b.inline_type,b.keyboard_value
     FROM t_telegram_bot_keyreply_keyboard AS a JOIN t_telegram_bot_keyboard AS b ON b.rid=a.keyboard_rid
-    WHERE a.bot_rid=$1 AND a.keyreply_rid=$2 AND b.status=0 ORDER BY b.seq_sn DESC`, [botRid, keyreplyRid])
+    WHERE a.bot_rid=$1 AND a.keyreply_rid=$2 AND b.status=0
+      AND platform_plugin_config_effective('keyreply_keyboard',a.bot_rid,a.rid,NULL,NULL)
+      AND platform_plugin_config_effective('keyboard',0,b.rid,b.keyboard_name,NULL)
+    ORDER BY b.seq_sn DESC`, [botRid, keyreplyRid])
   const rows = result.rows
   if (!rows.length) return { force_reply: false, input_field_placeholder: '' }
   if (Number(rows[0].keyboard_type) === 1) {
@@ -240,7 +243,7 @@ type JoinWelcomeReply = { rid: number; reply_photo: string | null; reply_content
 async function welcome(pool: Database, fetcher: typeof fetch, botRid: number, token: string, bot: { bot_admin_username: string | null; bot_username: string | null }, chatId: string, user: { displayName: string; username: string }, selectedReply?: JoinWelcomeReply | null): Promise<boolean> {
   const keyreply = selectedReply === undefined
     ? (await pool.query<JoinWelcomeReply>(`SELECT rid,reply_photo,reply_content FROM t_telegram_bot_keyreply
-        WHERE bot_rid=$1 AND key_type=2 AND status=0 ORDER BY CASE WHEN rid=1 THEN 0 ELSE 1 END,rid LIMIT 1`, [botRid])).rows[0]
+        WHERE bot_rid=$1 AND key_type=2 AND status=0 AND platform_plugin_config_effective('keyreply',bot_rid,rid,monitor_word,opt_type) ORDER BY CASE WHEN rid=1 THEN 0 ELSE 1 END,rid LIMIT 1`, [botRid])).rows[0]
     : selectedReply
   if (!keyreply) return false
   const content = await replyText(pool, botRid, String(keyreply.reply_content || ''), bot)
@@ -269,7 +272,7 @@ export async function sendVerifiedJoinNotification(options: {
   userId: string
 }) {
   const selected = await options.pool.query<JoinWelcomeReply>(`SELECT rid,reply_photo,reply_content FROM t_telegram_bot_keyreply
-    WHERE bot_rid=$1 AND key_type=2 AND status=0 ORDER BY CASE WHEN rid=1 THEN 0 ELSE 1 END,rid LIMIT 1`, [options.botRid])
+    WHERE bot_rid=$1 AND key_type=2 AND status=0 AND platform_plugin_config_effective('keyreply',bot_rid,rid,monitor_word,opt_type) ORDER BY CASE WHEN rid=1 THEN 0 ELSE 1 END,rid LIMIT 1`, [options.botRid])
   const reply = selected.rows[0]
   if (!reply) return false
   let user = { displayName: '', username: '' }
