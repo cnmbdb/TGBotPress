@@ -1,6 +1,6 @@
 {
   "name": "@tgbotpress/plugin-energy",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "type": "module",
   "publishConfig": {
     "registry": "https://registry.npmjs.org"
@@ -36,7 +36,10 @@
     },
     "./admin-ui": "./src/admin-ui.js",
     "./admin-ui.css": "./src/admin-ui.css",
-    "./payment-options": { "types": "./src/payment-options.d.ts", "import": "./src/payment-options.js" }
+    "./payment-options": {
+      "types": "./src/payment-options.d.ts",
+      "import": "./src/payment-options.js"
+    }
   },
   "files": [
     "src",

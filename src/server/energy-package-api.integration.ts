@@ -6,7 +6,7 @@ import pg from 'pg'
 import {digest} from './security'
 
 const raw=process.env.TG_ENERGY_PACKAGE_TEST_DB_URL, parsed=raw?new URL(raw):null, octets=parsed?.hostname.split('.').map(Number)
-const privateHost=parsed?.hostname==='postgres'||(process.env.TG_ENERGY_PACKAGE_TEST_ALLOW_PRIVATE_DB==='1'&&octets?.length===4&&octets[0]===172&&octets[1]>=16&&octets[1]<=31)
+const privateHost=parsed?.hostname==='postgres'||(process.env.TG_ENERGY_PACKAGE_TEST_ALLOW_PRIVATE_DB==='1'&&(parsed?.hostname==='localhost'||parsed?.hostname==='127.0.0.1'||(octets?.length===4&&octets[0]===172&&octets[1]>=16&&octets[1]<=31)))
 if(!raw||!parsed||!privateHost||!parsed.username.startsWith('tg_energy_package_test_')||!parsed.pathname.slice(1).startsWith('tg_energy_package_test_'))throw Error('Requires disposable PostgreSQL test database and role')
 const mediaRoot='/tmp/tg-energy-package-test-'+process.pid
 Object.assign(process.env,{DB_HOST:parsed.hostname,DB_PORT:parsed.port||'5432',DB_DATABASE:parsed.pathname.slice(1),DB_USERNAME:parsed.username,DB_PASSWORD:parsed.password,PLATFORM_ORIGIN:'https://energy-package.test',MEDIA_STORAGE_ROOT:mediaRoot,MEDIA_PUBLIC_ORIGIN:'https://media.example.test'})
@@ -44,7 +44,7 @@ async function call(method='GET',query='',body?:unknown,origin='https://energy-p
  const response=await energyPackageApi(new Request('https://energy-package.test/api/energy-packages'+query,{method,headers,body:requestBody}))
  return{response,data:await response.json() as Record<string,any>}
 }
-function packageForm(bot_rid:number,name:string){return{bot_rid,package_type:1,package_name:name,energy_amount:65000,energy_day:1,trx_price:'1.25',agent_trx_price:'',seq_sn:'',show_notes:'fixture package'}}
+function packageForm(bot_rid:number,name:string){return{bot_rid,package_type:1,package_name:name,energy_amount:65000,energy_day:1,trx_price:'1.25',usdt_price:'0.75',agent_trx_price:'',seq_sn:'',show_notes:'fixture package'}}
 try{
  await test('套餐读取、详情、筛选与动作权限',async()=>{
   const x=await call();assert.equal(x.response.status,200);assert.equal(x.data.total,0);assert.equal(x.data.canAdd,false);assert.equal(x.data.canCopy,false)
@@ -58,20 +58,21 @@ try{
  await test('套餐创建编辑图片上传、状态、覆盖复制、批量删除和审计',async()=>{
   const form=packageForm(10,'Energy A')
   assert.equal((await call('POST','',{action:'create',...form,trx_price:'0'})).response.status,400)
+  assert.equal((await call('POST','',{action:'create',...form,usdt_price:'-1'})).response.status,400)
   assert.equal((await call('POST','',{action:'create',...form,energy_amount:64000})).response.status,400)
   assert.equal((await call('POST','',{action:'create',...form},'https://attacker.invalid')).response.status,403)
   assert.equal((await call('POST','',{action:'create',...form})).response.status,200)
-  let listed=await call('GET','?botRid=10&search=Energy');assert.equal(listed.data.total,1);const source=listed.data.rows[0];assert.equal(source.energy_day_label,'1 天');const details=await call('GET','?action=show&rid='+source.rid);assert.equal(details.response.status,200);assert.equal(details.data.row.package_name,'Energy A')
+  let listed=await call('GET','?botRid=10&search=Energy');assert.equal(listed.data.total,1);const source=listed.data.rows[0];assert.equal(source.energy_day_label,'1 天');assert.equal(source.usdt_price,'0.75');const details=await call('GET','?action=show&rid='+source.rid);assert.equal(details.response.status,200);assert.equal(details.data.row.package_name,'Energy A')
   assert.equal((await call('POST','',{action:'create',...packageForm(11,'Old target')})).response.status,200)
   assert.equal((await call('POST','',{action:'status',rid:source.rid,enabled:true})).response.status,200)
   const imageBytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jJ5sAAAAASUVORK5CYII=','base64')
-  const multipart=new FormData();multipart.set('payload',JSON.stringify({action:'update',rid:source.rid,...form,package_name:'Energy A updated'}));multipart.set('thumb',new File([imageBytes],'thumb.png',{type:'image/png'}))
+  const multipart=new FormData();multipart.set('payload',JSON.stringify({action:'update',rid:source.rid,...form,package_name:'Energy A updated',usdt_price:'1.50'}));multipart.set('thumb',new File([imageBytes],'thumb.png',{type:'image/png'}))
   assert.equal((await call('POST','',multipart)).response.status,200)
-  let row=await pool.query('SELECT package_pic,status FROM t_energy_platform_package WHERE rid=$1',[source.rid]);const picture=String(row.rows[0].package_pic);assert.equal(picture.startsWith('https://media.example.test/storage/news/'),true);assert.equal(Number(row.rows[0].status),0)
+  let row=await pool.query('SELECT package_pic,status,usdt_price::text FROM t_energy_platform_package WHERE rid=$1',[source.rid]);const picture=String(row.rows[0].package_pic);assert.equal(picture.startsWith('https://media.example.test/storage/news/'),true);assert.equal(Number(row.rows[0].status),0);assert.equal(row.rows[0].usdt_price,'1.50')
   const invalid=new FormData();invalid.set('payload',JSON.stringify({action:'update',rid:source.rid,...form}));invalid.set('thumb',new File([new Uint8Array([1,2,3])],'bad.png',{type:'image/png'}));assert.equal((await call('POST','',invalid)).response.status,400)
   assert.equal((await call('POST','',{action:'copy',sourceBotRid:10,targetBotRid:10})).response.status,400)
   assert.equal((await call('POST','',{action:'copy',sourceBotRid:10,targetBotRid:11})).response.status,200)
-  row=await pool.query('SELECT package_name,package_pic FROM t_energy_platform_package WHERE bot_rid=11');assert.equal(row.rows.length,1);assert.equal(row.rows[0].package_name,'Energy A updated');assert.equal(row.rows[0].package_pic,picture)
+  row=await pool.query('SELECT package_name,package_pic,usdt_price::text FROM t_energy_platform_package WHERE bot_rid=11');assert.equal(row.rows.length,1);assert.equal(row.rows[0].package_name,'Energy A updated');assert.equal(row.rows[0].package_pic,picture);assert.equal(row.rows[0].usdt_price,'1.50')
   assert.equal((await call('POST','',{action:'batch-delete',botRid:11})).response.status,200);assert.equal(Number((await pool.query('SELECT count(*)::int n FROM t_energy_platform_package WHERE bot_rid=11')).rows[0].n),0)
   assert.equal((await call('POST','',{action:'delete',rid:source.rid})).response.status,200)
   assert.equal(Number((await pool.query("SELECT count(*)::int n FROM t_platform_audit_log WHERE action LIKE 'energy.package.%'")).rows[0].n),7)
