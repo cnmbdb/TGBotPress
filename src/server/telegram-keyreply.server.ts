@@ -23,7 +23,7 @@ type Keyreply = {
 type KeyboardItem = {
   keyboard_name: string
   keyboard_icon_custom_emoji_id: string | null
-  keyboard_style?: 'primary' | 'success' | 'danger' | null
+  keyboard_style?: 'default' | 'primary' | 'success' | 'danger' | null
   keyboard_type: number
   inline_type: number
   keyboard_value: string
@@ -555,7 +555,7 @@ export async function handleTelegramKeywordReply(options: {
             2 AS keyboard_type,2 AS inline_type,a.callback_data AS keyboard_value,a.seq_sn
           FROM t_premium_platform_package a JOIN t_premium_platform b ON b.rid=a.premium_platform_rid
           WHERE a.bot_rid=$1 AND a.status=0 AND b.status=0 ORDER BY a.seq_sn DESC`, [options.botRid])
-      : await options.pool.query<KeyboardItem>(`SELECT k.keyboard_name,k.keyboard_icon_custom_emoji_id,k.keyboard_type,k.keyboard_style,k.inline_type,k.keyboard_value,k.seq_sn
+      : await options.pool.query<KeyboardItem>(`SELECT k.keyboard_name,k.keyboard_icon_custom_emoji_id,k.keyboard_type,COALESCE(relation.keyboard_style,k.keyboard_style) AS keyboard_style,k.inline_type,k.keyboard_value,k.seq_sn
         FROM t_telegram_bot_keyreply_keyboard relation JOIN t_telegram_bot_keyboard k ON k.rid=relation.keyboard_rid
         WHERE relation.bot_rid=$1 AND relation.keyreply_rid=$2 AND k.status=0
         AND platform_plugin_config_effective('keyreply_keyboard',relation.bot_rid,relation.rid,NULL,NULL)
