@@ -1,9 +1,10 @@
 import type { Pool, PoolClient } from 'pg'
 import { pluginCatalog, type PluginId } from './catalog'
+import { transitPluginConfigTargets } from '@tgbotpress/plugin-transit/config-links.js'
 
 type Db=Pick<Pool,'query'|'connect'>
 export type PluginConfigType='command'|'keyboard'|'keyreply'|'keyreply_keyboard'
-type ConfigRow={rid:number;bot_rid?:number;command?:string;keyboard_name?:string;monitor_word?:string;opt_type?:number}
+type ConfigRow={rid:number;bot_rid?:number;command?:string;keyboard_name?:string;monitor_word?:string;reply_content?:string;opt_type?:number}
 
 export async function annotatePluginConfigRows(pool:Pick<Pool,'query'>,type:PluginConfigType,rows:ConfigRow[]) {
   if(!rows.length)return rows.map(row=>({...row,plugin_ids:[],plugin_names:[],plugin_effective:true,plugin_manual_override:false}))
@@ -25,7 +26,11 @@ export async function annotatePluginConfigRows(pool:Pick<Pool,'query'>,type:Plug
     FROM unnest($2::bigint[],$3::bigint[],$4::text[],$5::int[]) AS r(config_rid,bot_rid,item_name,opt_type)`,[type,ids,botIds,names,opts])
   const result=new Map(query.rows.map(row=>[`${row.bot_rid}:${row.config_rid}`,row]))
   const labels=new Map(pluginCatalog.map(plugin=>[plugin.id,plugin.name]))
-  return rows.map(row=>{const state=result.get(`${type==='keyboard'?0:Number(row.bot_rid??0)}:${row.rid}`);const ids=state?.plugin_ids??[];return {...row,plugin_ids:ids,plugin_names:ids.map(id=>labels.get(id as PluginId)??id),plugin_effective:state?.effective??true,plugin_manual_override:state?.manual_override??false}})
+  const automaticTargets = rows.map(row => transitPluginConfigTargets(type === 'keyreply_keyboard' ? 'keyreply' : type, row))
+  const transitReferenced = automaticTargets.some(ids => ids.includes('transit'))
+  const transitState = transitReferenced ? await pool.query<{ state: string }>("SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id='transit'") : null
+  const transitActive = !transitState?.rows[0] || transitState.rows[0].state === 'active'
+  return rows.map((row,index)=>{const state=result.get(`${type==='keyboard'?0:Number(row.bot_rid??0)}:${row.rid}`);const automatic=state?.manual_override?[]:automaticTargets[index];const ids=[...new Set([...(state?.plugin_ids??[]),...automatic])];const packageOnlyTransit=automatic.includes('transit')&&!(state?.plugin_ids??[]).length;const effective=(state?.effective??true)&&(!packageOnlyTransit||transitActive);return {...row,plugin_ids:ids,plugin_names:ids.map(id=>labels.get(id as PluginId)??id),plugin_effective:effective,plugin_manual_override:state?.manual_override??false}})
 }
 
 async function associatedBotsForConfig(client:Pick<PoolClient,'query'>,type:PluginConfigType,botRid:number,configRid:number){

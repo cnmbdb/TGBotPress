@@ -1,5 +1,6 @@
 import type { Pool } from 'pg'
 import { registeredCloneProxy as cloneProxyPlugin } from '../plugins/registry.server'
+import { filterTransitReplyMarkup, renderTransitSharedReply, transitPluginConfigTargets } from '@tgbotpress/plugin-transit/config-links.js'
 const { appendButton: appendCloneProxyButton } = cloneProxyPlugin.telegram
 
 type Database = Pick<Pool, 'query'>
@@ -277,6 +278,12 @@ export async function handleTelegramKeywordReply(options: {
       trx1000usdtrate: numeric(rate * 1000),
     }
     content = content.replace(/\$\{([^}]+)\}/gu, (match, key: string) => key in values ? htmlEscape(values[key]) : match)
+  }
+  const transitConfigured = transitPluginConfigTargets('keyreply', reply).includes('transit')
+  let transitEnabled = true
+  if (transitConfigured) {
+    const lifecycle = await options.pool.query<{ state: string }>("SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id='transit'")
+    transitEnabled = !lifecycle.rows[0] || lifecycle.rows[0].state === 'active'
   }
 
   let dynamicReplyMarkup: Record<string, unknown> | undefined
@@ -566,15 +573,26 @@ export async function handleTelegramKeywordReply(options: {
         WHERE relation.bot_rid=$1 AND relation.keyreply_rid=$2 AND k.status=0
         AND platform_plugin_config_effective('keyreply_keyboard',relation.bot_rid,relation.rid,NULL,NULL)
         AND platform_plugin_config_effective('keyboard',0,k.rid,k.keyboard_name,NULL) ORDER BY k.seq_sn DESC`, [options.botRid, reply.rid])
+  const transitKeyboard = keyboardResult.rows.some(item => transitPluginConfigTargets('keyboard', item).includes('transit'))
+  if (transitKeyboard && !transitConfigured) {
+    const lifecycle = await options.pool.query<{ state: string }>("SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id='transit'")
+    transitEnabled = !lifecycle.rows[0] || lifecycle.rows[0].state === 'active'
+  }
+  const keyboardItems = keyboardResult.rows.filter(item => transitEnabled || !transitPluginConfigTargets('keyboard', item).includes('transit'))
   const payload: Record<string, unknown> = {
     chat_id: String(options.message.chat.id),
     allow_sending_without_reply: true,
     parse_mode: 'HTML',
   }
   if (!options.callbackData && reply.opt_type !== 10 && reply.opt_type !== 11 && (![5, 6, 7, 8].includes(reply.opt_type) || options.message.chat.type !== 'private')) payload.reply_to_message_id = options.message.message_id
-  let replyMarkup: unknown = dynamicReplyMarkup ?? (reply.opt_type === 2 ? telegramReplyIdKeyboard(options.message) : telegramReplyKeyboard(keyboardResult.rows))
+  let replyMarkup: unknown = dynamicReplyMarkup ?? (reply.opt_type === 2 ? telegramReplyIdKeyboard(options.message) : telegramReplyKeyboard(keyboardItems))
   if (options.message.chat.type === 'private') {
     replyMarkup = await appendCloneProxyButton(options.pool, options.botRid, options.message.chat.type, replyMarkup)
+  }
+  if (transitConfigured || transitKeyboard) {
+    content = renderTransitSharedReply(content, transitEnabled)
+    if (!content.trim()) return false
+    replyMarkup = filterTransitReplyMarkup(replyMarkup, transitEnabled)
   }
   if (replyMarkup) payload.reply_markup = replyMarkup
 

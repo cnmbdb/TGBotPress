@@ -62,6 +62,7 @@ jobs:
       - run: node --test scripts/builtin-plugin-runtime-imports.test.mjs
       - run: node --test packages/plugin-energy/test/initialize.test.js
       - run: node --test packages/plugin-transit/test/readiness.test.js
+      - run: node --test packages/plugin-transit/test/config-links.test.js
       - run: node --test scripts/builtin-package-update-node-options.test.mjs scripts/builtin-plugin-overrides.test.mjs
       - run: node --test packages/plugin-energy/test/nl-api.test.mjs
       - run: npx tsx --test src/plugins/package-installer.test.ts src/plugins/plugin-deployment.test.ts src/plugins/plugin-runtime.test.ts src/plugins/cloneproxy/lifecycle.test.ts

@@ -3,6 +3,7 @@ import type { Pool } from 'pg'
 import { db } from './db.server'
 import { invalidateLegacyBotCache, telegramRequest, type BotDependencies } from './bot-service.server'
 import { commandScopes } from './telegram-config-service.server'
+import { transitPluginConfigTargets } from '@tgbotpress/plugin-transit/config-links.js'
 
 type Database=Pick<Pool,'query'|'connect'>
 type Logger=Pick<Console,'error'>
@@ -27,8 +28,14 @@ export async function syncPluginConfigRefresh(options:{pool?:Database;logger?:Lo
     try{
       const bot=await pool.query<{bot_token:string}>('SELECT bot_token FROM t_telegram_bot WHERE rid=$1',[row.bot_rid])
       if(!bot.rowCount||!bot.rows[0].bot_token)throw new Error('plugin_config_bot_missing')
-      const commands=await pool.query<{command:string;description:string;command_type:number}>("SELECT c.command,c.description,c.command_type FROM t_telegram_bot_command c WHERE c.bot_rid=$1 AND platform_plugin_config_effective('command',c.bot_rid,c.rid,c.command,NULL) ORDER BY c.seq_sn DESC,c.rid ASC",[row.bot_rid])
-      const scopes=commandScopes(commands.rows)
+      const commands=await pool.query<{rid:number;command:string;description:string;command_type:number;plugin_ids:string[];manual_override:boolean}>(`SELECT c.rid,c.command,c.description,c.command_type,
+        platform_plugin_config_targets('command',c.bot_rid,c.rid,c.command,NULL) AS plugin_ids,
+        EXISTS(SELECT 1 FROM t_platform_plugin_config_link l WHERE l.config_type='command' AND l.bot_rid=c.bot_rid AND l.config_rid=c.rid AND l.manual_override) AS manual_override
+        FROM t_telegram_bot_command c WHERE c.bot_rid=$1 AND platform_plugin_config_effective('command',c.bot_rid,c.rid,c.command,NULL) ORDER BY c.seq_sn DESC,c.rid ASC`,[row.bot_rid])
+      const transit=await pool.query<{state:string}>("SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id='transit'")
+      const transitEnabled=!transit.rows[0]||transit.rows[0].state==='active'
+      const activeCommands=commands.rows.filter(command=>!transitPluginConfigTargets('command',command).includes('transit')||transitEnabled||command.manual_override&&!command.plugin_ids.includes('transit'))
+      const scopes=commandScopes(activeCommands)
       await dependencies.telegram(bot.rows[0].bot_token,'setMyCommands',{commands:scopes.all_private_chats,scope:{type:'all_private_chats'}})
       await dependencies.telegram(bot.rows[0].bot_token,'setMyCommands',{commands:scopes.all_group_chats,scope:{type:'all_group_chats'}})
       await dependencies.invalidate(row.bot_rid).catch(()=>undefined)
