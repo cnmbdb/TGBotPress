@@ -138,3 +138,8 @@ tgbotpress skill install
 ```
 
 配置 MCP 客户端运行 `tgbotpress mcp`，可调用 `create_tgbotpress_plugin` 工具生成项目。完整参数、MCP 配置和限制见[MCP 包说明](../packages/devkit/README.md)。
+### 内置插件后台页面运行时（版本 1）
+
+能量管理的页面和样式位于 `packages/plugin-energy/ui-src`，执行 `npm run build:ui --workspace` 不适用于本仓库；请在仓库根目录运行 `npm --prefix packages/plugin-energy run build:ui`。构建产物 `src/admin-ui.js` 和 `src/admin-ui.css` 随 npm 包发布。页面通过宿主提供的版本 1 桥接使用 React、查询客户端和后台组件，不能自行打包第二份 React。添加桥接依赖需同步升级宿主；同一桥接版本内的页面变更可随 npm 插件发布。
+
+宿主的 `/api/plugin-admin-ui` 验证管理员身份、能量页面权限和插件状态，再从已激活的能量插件目录读取相应版本资源。插件更新在宿主下一次启动激活；页面在访问时读取激活版本，资源地址包含版本号。旧插件不提供页面资源时使用镜像随附的能量页面。新的前端组件或样式需要重新生成两份资源并通过发布工作流的检查。

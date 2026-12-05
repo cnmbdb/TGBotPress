@@ -27,6 +27,7 @@
   },
   "include": [
     "src",
+    "packages/plugin-energy/ui-src",
     "vite.config.ts",
     "scripts"
   ]
