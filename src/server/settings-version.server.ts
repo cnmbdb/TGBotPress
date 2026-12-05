@@ -344,6 +344,16 @@ async function railwayServiceId(key: "admin" | "job") {
   const rows = data?.project?.services?.edges || []
   return String(rows.find((edge: any) => edge?.node?.name === railwayServiceName(key))?.node?.id || "")
 }
+async function railwayDeploymentStatus() {
+  if (railwayDriver() !== 'railway' || !env('RAILWAY_API_TOKEN')) return { status: null, created_at: null, error: null }
+  try {
+    const serviceId = await railwayServiceId('admin')
+    if (!serviceId || !env('RAILWAY_ENVIRONMENT_ID')) throw new Error('missing service')
+    const data = await railwayGraphql('query DeploymentStatus($serviceId: String!, $environmentId: String!) { serviceInstance(serviceId: $serviceId, environmentId: $environmentId) { latestDeployment { id status createdAt } } }', { serviceId, environmentId: env('RAILWAY_ENVIRONMENT_ID') })
+    const deployment = data?.serviceInstance?.latestDeployment
+    return { status: deployment?.status || null, created_at: deployment?.createdAt || null, error: null }
+  } catch { return { status: null, created_at: null, error: 'Railway 部署状态暂时不可用' } }
+}
 async function railwayCheck(key: "admin" | "job") {
   if (!env("RAILWAY_API_TOKEN")) return { ok: false, message: "未配置 RAILWAY_API_TOKEN，无法触发 Railway 新部署" }
   if (!env("RAILWAY_PROJECT_ID")) return { ok: false, message: "缺少 RAILWAY_PROJECT_ID" }
@@ -478,7 +488,10 @@ export async function settingsVersionApi(request: Request) {
     const superAdmin = user.roles.includes("超级管理员")
     const pageAllowed = superAdmin || (user.permissions.includes("系统设置") && user.permissions.includes("应用升级"))
     if (!pageAllowed) return Response.json({ message: "没有访问权限" }, { status: 403, headers })
-    if (request.method === "GET") return Response.json(await getStatus(new URL(request.url).searchParams.get("refresh")==="1"), { headers })
+    if (request.method === "GET") {
+      if (new URL(request.url).searchParams.get('deployment') === '1') return Response.json(await railwayDeploymentStatus(), { headers })
+      return Response.json(await getStatus(new URL(request.url).searchParams.get("refresh")==="1"), { headers })
+    }
     if (request.method !== "POST") return Response.json({ message: "不支持的请求方式" }, { status: 405, headers })
     const origin = process.env.PLATFORM_ORIGIN
     if (!origin || request.headers.get("origin") !== new URL(origin).origin || !request.headers.get("content-type")?.startsWith("application/json")) {
