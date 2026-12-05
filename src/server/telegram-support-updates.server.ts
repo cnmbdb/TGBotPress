@@ -258,7 +258,7 @@ const energyPlatformPackageCallbackPredicate = [
   "u.update_body ? 'callback_query' AND u.update_body #>> '{callback_query,message,chat,type}' IN ('private','group','supergroup')",
   "AND (u.update_body #>> '{callback_query,message,chat,type}'<>'private' OR u.update_body #>> '{callback_query,message,chat,id}'=u.update_body #>> '{callback_query,from,id}')",
   "AND COALESCE(u.update_body #>> '{callback_query,from,is_bot}','false')<>'true'",
-  "AND u.update_body #>> '{callback_query,data}' ~ '^energy_[0-9a-f]{32}$'",
+  "AND u.update_body #>> '{callback_query,data}' ~ '^energy_([0-9a-f]{32}|init_[1-9][0-9]*_(65k_1d|131k_3d))$'",
   "AND EXISTS (SELECT 1 FROM t_energy_platform_package p JOIN t_energy_platform_bot eb ON eb.bot_rid=p.bot_rid AND eb.status=0 WHERE p.bot_rid=u.bot_rid AND p.status=0 AND p.callback_data=u.update_body #>> '{callback_query,data}')",
   "AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(u.update_body #> '{callback_query,message,reply_markup,inline_keyboard}','[]'::jsonb)) AS keyboard_row(row_json) CROSS JOIN LATERAL jsonb_array_elements(keyboard_row.row_json) AS button(button_json) WHERE button.button_json->>'callback_data'=u.update_body #>> '{callback_query,data}')",
 ].join('\n')
@@ -713,7 +713,7 @@ function energyPlatformPackageCallback(update: Update['update_body']) {
   const userId = String(callback?.from?.id ?? '')
   const data = String(callback?.data ?? '')
   const keyboard = message?.reply_markup?.inline_keyboard
-  if (!message || !['private', 'group', 'supergroup'].includes(chatType ?? '') || !/^-?\d{1,20}$/u.test(chatId) || !/^\d{1,20}$/u.test(userId) || (chatType === 'private' && userId !== chatId) || callback?.from?.is_bot || !/^energy_[0-9a-f]{32}$/iu.test(data)) return null
+  if (!message || !['private', 'group', 'supergroup'].includes(chatType ?? '') || !/^-?\d{1,20}$/u.test(chatId) || !/^\d{1,20}$/u.test(userId) || (chatType === 'private' && userId !== chatId) || callback?.from?.is_bot || !/^energy_(?:[0-9a-f]{32}|init_[1-9][0-9]*_(?:65k_1d|131k_3d))$/u.test(data)) return null
   if (!Array.isArray(keyboard) || !keyboard.some((row: unknown) => Array.isArray(row) && row.some((button: any) => button?.callback_data === data))) return null
   return { callback, message, chatId, data, username: String(callback?.from?.username ?? '') }
 }
@@ -1833,6 +1833,7 @@ async function handleEnergyPlatformPackageCallback(pool: Database, fetcher: type
   const selected = energyPlatformPackageCallback(update)
   if (!selected) return false
   const token = await botTokenFor(pool, botRid)
+  if (selected.callback.id != null) await tg(fetcher, token, 'answerCallbackQuery', { callback_query_id: String(selected.callback.id) })
   const result = await pool.query<{ rid: number; package_name: string; energy_amount: number; trx_price: string; show_notes: string | null; receive_wallet: string | null; package_pic: string | null }>('SELECT p.rid,p.package_name,p.energy_amount,p.trx_price::text AS trx_price,p.show_notes,p.package_pic,b.receive_wallet\n    FROM t_energy_platform_package p JOIN t_energy_platform_bot b ON b.bot_rid=p.bot_rid\n    WHERE p.bot_rid=$1 AND p.callback_data=$2 AND p.status=0 AND b.status=0 LIMIT 1', [botRid, selected.data])
   const packageData = result.rows[0]
   const replyMarkup = packageData ? { inline_keyboard: [
@@ -1850,6 +1851,7 @@ async function handleEnergyPlatformPackageCallback(pool: Database, fetcher: type
       const parsed = new URL(photo)
       if (parsed.username || parsed.password) throw new Error('unsafe_photo_url')
       sent = await tg(fetcher, token, 'sendPhoto', { chat_id: selected.chatId, photo: parsed.toString(), caption: text, parse_mode: 'HTML', allow_sending_without_reply: true, reply_markup: replyMarkup })
+      if (!sent.ok) throw new Error('telegram_photo_failed')
     } catch {
       sent = await tg(fetcher, token, 'sendMessage', { chat_id: selected.chatId, text, parse_mode: 'HTML', allow_sending_without_reply: true, reply_markup: replyMarkup })
     }
