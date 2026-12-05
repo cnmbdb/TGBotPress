@@ -108,6 +108,8 @@ test('energy platform package callback shows the active package and native purch
     assert.equal(requests[1].payload.chat_id, '55')
     assert.equal(requests[1].payload.photo, 'https://media.example.test/package.png')
     assert.ok(requests[1].payload.caption.includes('付款说明：<b>保留格式</b>'))
+    assert.ok(requests[1].payload.caption.includes('\n'))
+    assert.equal(requests[1].payload.caption.includes('\\n'), false)
     assert.ok(requests[1].payload.caption.includes('能量 &lt;套餐&gt;'))
     assert.ok(requests[1].payload.caption.includes('T&lt;Wallet&amp;&gt;'))
     assert.ok(requests[1].payload.caption.includes('@alice&lt;&amp;'))

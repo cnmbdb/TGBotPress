@@ -1841,11 +1841,9 @@ async function handleEnergyPlatformPackageCallback(pool: Database, fetcher: type
     ...paymentOptions.map(option => [{ text: option.label, callback_data: `balancebuy${option.payment}${packageData!.rid}` }]),
     [{ text: '🔄重新选择套餐', callback_data: '/buyenergy' }],
   ] }
-  const username = selected.username ? '@' + escapeTelegramHtml(selected.username) + ' ' : ''
   const text = packageData
-    ? paymentOptions.length ? username + '<b>请核对套餐和购买地址，再选择余额支付方式</b>\\n\\n' + (packageData.show_notes ?? '') + '\\n➖➖➖➖➖➖➖➖\\n<b>当前套餐：</b>' + escapeTelegramHtml(packageData.package_name) + '\\n<b>套餐能量：</b>' + packageData.energy_amount + '\\n' + paymentOptions.map(option => `<b>${option.label}：</b><code>${escapeTelegramHtml(option.payment === 'trx' ? packageData.trx_price : packageData.usdt_price)}</code>\\n`).join('') + '<b>购买地址：</b><code>' + escapeTelegramHtml(String(packageData.receive_wallet ?? '')) + '</code>\\n付款成功后，能量将自动发货到购买地址。'
-      : username + '<b>此套餐尚未设置有效售价，暂不能使用余额购买，请联系管理员。</b>'
-    : username + '<b>您好！该套餐已暂停购买，请选择其他套餐！</b>'
+    ? await energyPackagePurchaseMessage({ username: selected.username, notes: packageData.show_notes, packageName: packageData.package_name, energyAmount: packageData.energy_amount, paymentOptions, trxPrice: packageData.trx_price, usdtPrice: packageData.usdt_price, receiveWallet: packageData.receive_wallet })
+    : `${selected.username ? `@${escapeTelegramHtml(selected.username)} ` : ''}<b>您好！该套餐已暂停购买，请选择其他套餐！</b>`
   const photo = packageData?.package_pic
   let sent: Tg
   if (photo && text.length <= 1024 && /^https:\/\//iu.test(photo)) {
@@ -2637,6 +2635,22 @@ async function availableEnergyBalancePaymentOptions(trxPrice: string, usdtPrice:
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code
     if (code === 'ERR_PACKAGE_PATH_NOT_EXPORTED' || code === 'ERR_MODULE_NOT_FOUND') return fallbackEnergyBalancePaymentOptions(trxPrice, usdtPrice)
+    throw error
+  }
+}
+function fallbackEnergyPackagePurchaseMessage(input: { username?: string; notes?: string|null; packageName: string; energyAmount: number; paymentOptions: Array<{payment:'trx'|'usd';label:string}>; trxPrice: string; usdtPrice: string; receiveWallet?: string|null }) {
+  const prefix=input.username?`@${escapeTelegramHtml(input.username)} `:''
+  if(!input.paymentOptions.length)return `${prefix}<b>此套餐尚未设置有效售价，暂不能使用余额购买，请联系管理员。</b>`
+  const prices=input.paymentOptions.map(option=>`<b>${escapeTelegramHtml(option.label)}：</b><code>${escapeTelegramHtml(option.payment==='trx'?input.trxPrice:input.usdtPrice)}</code>`).join('\n')
+  return `${prefix}<b>请核对套餐和购买地址，再选择余额支付方式</b>\n\n${input.notes??''}\n➖➖➖➖➖➖➖➖\n<b>当前套餐：</b>${escapeTelegramHtml(input.packageName)}\n<b>套餐能量：</b>${input.energyAmount}\n${prices}\n<b>购买地址：</b><code>${escapeTelegramHtml(String(input.receiveWallet??''))}</code>\n付款成功后，能量将自动发货到购买地址。`
+}
+async function energyPackagePurchaseMessage(input: { username?: string; notes?: string|null; packageName: string; energyAmount: number; paymentOptions: Array<{payment:'trx'|'usd';label:string}>; trxPrice: string; usdtPrice: string; receiveWallet?: string|null }) {
+  try {
+    const plugin=await import('@tgbotpress/plugin-energy/purchase-message')
+    return plugin.energyPackagePurchaseMessage(input)
+  } catch(error) {
+    const code=(error as NodeJS.ErrnoException)?.code
+    if(code==='ERR_PACKAGE_PATH_NOT_EXPORTED'||code==='ERR_MODULE_NOT_FOUND')return fallbackEnergyPackagePurchaseMessage(input)
     throw error
   }
 }
