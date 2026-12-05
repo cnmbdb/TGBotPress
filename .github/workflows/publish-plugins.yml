@@ -60,7 +60,6 @@ jobs:
       - run: node --test packages/plugin-energy/test/admin-ui.test.mjs
       - run: node --test packages/plugin-energy/test/payment-options.test.mjs
       - run: node --test packages/plugin-energy/test/purchase-message.test.mjs
-      - run: node --test packages/plugin-energy/test/purchase-message.test.mjs
       - run: node --test scripts/builtin-plugin-runtime-imports.test.mjs
       - run: node --test packages/plugin-energy/test/initialize.test.js
       - run: node --test packages/plugin-transit/test/readiness.test.js
