@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { db } from './db.server'
 import { decryptPlatformSecret } from './platform-secrets.server'
 import { claimManagedPluginUpdate, releaseManagedPluginUpdate, type ManagedModuleId } from '../plugins/module-lifecycle.server'
+import { disabledBuiltinPluginUpdateOwner, disabledBuiltinPluginUpdateResponse } from '../plugins/builtin-plugin-capabilities.server'
 import { digest } from './security'
 import { analyzeMessage } from './moderation-scan.server'
 import { telegramCalculatorReply } from './telegram-calculator'
@@ -343,17 +344,20 @@ const monitorWalletCallbackPredicate = [
 const monitorWalletReplyPredicate = [
   "u.update_body ? 'message' AND u.update_body #>> '{message,chat,type}'='private'",
   "AND COALESCE(u.update_body #>> '{message,from,is_bot}','false')<>'true'",
-  'AND (EXISTS (SELECT 1 FROM t_platform_telegram_conversation_state s',
+  'AND EXISTS (SELECT 1 FROM t_platform_telegram_conversation_state s',
   ' WHERE s.bot_rid=u.bot_rid',
   " AND s.chat_id::text=u.update_body #>> '{message,chat,id}'",
   " AND s.user_id::text=u.update_body #>> '{message,from,id}'",
   " AND s.state IN ('monitor_add_address','monitor_delete_address','monitor_update_comment') AND s.expires_at>now()",
   " AND s.prompt_message_id::text=u.update_body #>> '{message,reply_to_message,message_id}')",
-  " OR EXISTS (SELECT 1 FROM t_telegram_bot_keyreply_keyboard relation JOIN t_telegram_bot_keyboard keyboard ON keyboard.rid=relation.keyboard_rid",
-  " WHERE relation.bot_rid=u.bot_rid AND keyboard.keyboard_type=1 AND keyboard.keyboard_name ILIKE '%钱包%' AND (keyboard.keyboard_name ILIKE '%监控%' OR keyboard.keyboard_name ILIKE '%监听%')",
-  " AND keyboard.keyboard_name=trim(COALESCE(u.update_body #>> '{message,text}',''))",
-  " AND 'monitor'=ANY(platform_plugin_config_targets('keyboard',0,keyboard.rid,keyboard.keyboard_name,NULL))",
-  " AND NOT platform_plugin_config_effective('keyboard',0,keyboard.rid,keyboard.keyboard_name,NULL)))",
+].join('\n')
+const disabledPluginKeyboardReplyPredicate = [
+  "u.update_body ? 'message' AND u.update_body #>> '{message,chat,type}'='private'",
+  "AND COALESCE(u.update_body #>> '{message,from,is_bot}','false')<>'true'",
+  "AND EXISTS (SELECT 1 FROM t_telegram_bot_keyreply_keyboard relation JOIN t_telegram_bot_keyboard keyboard ON keyboard.rid=relation.keyboard_rid",
+  " WHERE relation.bot_rid=u.bot_rid AND keyboard.keyboard_type=1 AND keyboard.keyboard_name=trim(COALESCE(u.update_body #>> '{message,text}',''))",
+  " AND cardinality(platform_plugin_config_targets('keyboard',0,keyboard.rid,keyboard.keyboard_name,NULL))>0",
+  " AND NOT platform_plugin_config_effective('keyboard',0,keyboard.rid,keyboard.keyboard_name,NULL))",
 ].join('\n')
 
 const privateCalculatorPredicate = [
@@ -387,7 +391,7 @@ const cloneProxyTokenClaimPredicate = [
   " AND ((w.master_bot_rid IS NOT NULL AND w.clone_proxy_order_rid=o.rid AND w.consumed_at IS NULL AND w.expires_at>now())",
   " OR ((w.master_bot_rid IS NULL OR (w.consumed_at IS NULL AND w.expires_at<=now())) AND trim(COALESCE(u.update_body #>> '{message,text}','')) ~ '^\\d{6,12}:[A-Za-z0-9_-]{20,}$')))",
 ].join('\n')
-const baseOtherClaimablePredicate = `(${disabledSecretMessagePredicate}) OR (${disabledSecretCallbackPredicate}) OR (${cloneProxyTokenClaimPredicate}) OR (${telegramExchangeRateClaimPredicate}) OR (${telegramEnergyBishuBindClaimPredicate}) OR (${telegramTradeStatisticsClaimPredicate}) OR (${telegramAdminActivationClaimPredicate}) OR (c.support_enabled=true AND (${supportCandidatePredicate})) OR (${verificationStartPredicate}) OR (${privateStartPredicate}) OR (${privateSharedIdPredicate}) OR (${bindASendNCallbackPredicate}) OR (${privateWalletBindCallbackPredicate}) OR (${privateWalletAddressReplyPredicate}) OR (${privateEnergyBishuReplyPredicate}) OR (${monitorWalletCallbackPredicate}) OR (${monitorWalletReplyPredicate}) OR (${bindASendNAddressReplyPredicate}) OR (${privateTronAddressPredicate}) OR (${privateEvmAddressPredicate}) OR (${privateBishuDirectPurchasePredicate}) OR (${privateTronHistoryCallbackPredicate}) OR (${privateTronApprovalCommandPredicate}) OR (${privateTronApprovalCallbackPredicate}) OR (${privateOkxC2cFilterCallbackPredicate}) OR (${privateEnergyBishuCallbackPredicate}) OR (${energyBishuPackageCallbackPredicate}) OR (${energyBalancePurchaseClaimPredicate}) OR (${energyBalancePurchaseReplyClaimPredicate}) OR (${trusteeshipMyAddressCallbackPredicate}) OR (${trusteeshipAddAddressCallbackPredicate}) OR (${trusteeshipDeleteAddressCallbackPredicate}) OR (${trusteeshipEnergySettingsCallbackPredicate}) OR (${trusteeshipCancelRechargeCallbackPredicate}) OR (${premiumWalletPayCallbackPredicate}) OR (${premiumCancelUnpaidCallbackPredicate}) OR (${premiumChooseAgainCallbackPredicate}) OR (${legacyEnergyFeeInfoCallbackPredicate}) OR (${energyPlatformPackageCallbackPredicate}) OR (${privateGoodsPurchaseCallbackPredicate}) OR (${privateGoodsSelectionCallbackPredicate}) OR (${privateGoodsPageCallbackPredicate}) OR (${trusteeshipRechargeCallbackPredicate}) OR (${trusteeshipSwapTrxCallbackPredicate}) OR (${trusteeshipMenuCallbackPredicate}) OR (${privateEnergyBishuToggleCallbackPredicate})`
+const baseOtherClaimablePredicate = `(${disabledSecretMessagePredicate}) OR (${disabledSecretCallbackPredicate}) OR (${cloneProxyTokenClaimPredicate}) OR (${telegramExchangeRateClaimPredicate}) OR (${telegramEnergyBishuBindClaimPredicate}) OR (${telegramTradeStatisticsClaimPredicate}) OR (${telegramAdminActivationClaimPredicate}) OR (c.support_enabled=true AND (${supportCandidatePredicate})) OR (${verificationStartPredicate}) OR (${privateStartPredicate}) OR (${privateSharedIdPredicate}) OR (${bindASendNCallbackPredicate}) OR (${privateWalletBindCallbackPredicate}) OR (${privateWalletAddressReplyPredicate}) OR (${privateEnergyBishuReplyPredicate}) OR (${monitorWalletCallbackPredicate}) OR (${monitorWalletReplyPredicate}) OR (${disabledPluginKeyboardReplyPredicate}) OR (${bindASendNAddressReplyPredicate}) OR (${privateTronAddressPredicate}) OR (${privateEvmAddressPredicate}) OR (${privateBishuDirectPurchasePredicate}) OR (${privateTronHistoryCallbackPredicate}) OR (${privateTronApprovalCommandPredicate}) OR (${privateTronApprovalCallbackPredicate}) OR (${privateOkxC2cFilterCallbackPredicate}) OR (${privateEnergyBishuCallbackPredicate}) OR (${energyBishuPackageCallbackPredicate}) OR (${energyBalancePurchaseClaimPredicate}) OR (${energyBalancePurchaseReplyClaimPredicate}) OR (${trusteeshipMyAddressCallbackPredicate}) OR (${trusteeshipAddAddressCallbackPredicate}) OR (${trusteeshipDeleteAddressCallbackPredicate}) OR (${trusteeshipEnergySettingsCallbackPredicate}) OR (${trusteeshipCancelRechargeCallbackPredicate}) OR (${premiumWalletPayCallbackPredicate}) OR (${premiumCancelUnpaidCallbackPredicate}) OR (${premiumChooseAgainCallbackPredicate}) OR (${legacyEnergyFeeInfoCallbackPredicate}) OR (${energyPlatformPackageCallbackPredicate}) OR (${privateGoodsPurchaseCallbackPredicate}) OR (${privateGoodsSelectionCallbackPredicate}) OR (${privateGoodsPageCallbackPredicate}) OR (${trusteeshipRechargeCallbackPredicate}) OR (${trusteeshipSwapTrxCallbackPredicate}) OR (${trusteeshipMenuCallbackPredicate}) OR (${privateEnergyBishuToggleCallbackPredicate})`
 const otherClaimablePredicate = `(${baseOtherClaimablePredicate}) OR (${telegramCloneProxyClaimPredicate}) OR (${premiumPackageCallbackClaimPredicate})`
 const claimablePredicate = `${otherClaimablePredicate} OR (${privateCalculatorPredicate}) OR (${telegramKeyreplyClaimPredicate})`
 const editedPrivateCandidatePredicate = [
@@ -442,7 +446,6 @@ async function supportPluginForUpdate(pool: Database, update: Update['update_bod
   if (privateGoodsPageCallback(update) || privateGoodsSelectionCallback(update) || privateGoodsPurchaseCallback(update)) return 'shop'
   if (privateWalletBindCallback(update)) return 'transit'
   const message=update.message
-  if(message&&await isDisabledMonitorKeyboardTap(pool,botRid,message))return 'monitor'
   if(message?.chat?.type==='private' && /^(添加笔数|增加笔数)(?:\s|$)/u.test(String(message.text??'').trim()))return 'energy'
   if(message?.chat?.type==='private'&&message.reply_to_message?.message_id!=null){
     const state=await pool.query<{premium:boolean;energy:boolean;transit:boolean;monitor:boolean}>(`SELECT
@@ -456,37 +459,24 @@ async function supportPluginForUpdate(pool: Database, update: Update['update_bod
     if(state.rows[0]?.monitor)return 'monitor'
     if(String(message.reply_to_message.text??'').startsWith('请回复要购买能量的 TRON 地址（套餐：'))return 'energy'
   }
-  return null
-}
-
-async function isDisabledMonitorKeyboardTap(pool:Database,botRid:number,message:Message){
-  if(message.chat?.type!=='private'||message.from?.is_bot)return false
-  const text=String(message.text??'').trim()
-  if(!text.includes('钱包')||(!text.includes('监控')&&!text.includes('监听')))return false
-  const result=await pool.query<{disabled:boolean}>(`SELECT EXISTS(
-    SELECT 1 FROM t_telegram_bot_keyreply_keyboard relation JOIN t_telegram_bot_keyboard keyboard ON keyboard.rid=relation.keyboard_rid
-    WHERE relation.bot_rid=$1 AND keyboard.keyboard_type=1 AND keyboard.keyboard_name=$2
-      AND 'monitor'=ANY(platform_plugin_config_targets('keyboard',0,keyboard.rid,keyboard.keyboard_name,NULL))
-      AND NOT platform_plugin_config_effective('keyboard',0,keyboard.rid,keyboard.keyboard_name,NULL)
-  ) AS disabled`,[botRid,text])
-  return result.rows[0]?.disabled===true
+  return await disabledBuiltinPluginUpdateOwner(update,pool)
 }
 
 async function rejectDisabledPluginUpdate(pool: Database, fetcher: typeof fetch, item: Update, owner: string, pluginId: ManagedModuleId) {
   const callback=item.update_body.callback_query
-  const text='此功能目前已停用，暂不接受新操作。'
+  const response=await disabledBuiltinPluginUpdateResponse(pluginId,item.update_body)
+  const text=response?.text??'此功能目前已停用，暂不接受新操作。'
   if (callback?.id) {
     const token=await botTokenFor(pool,item.bot_rid)
-    await tg(fetcher,token,'answerCallbackQuery',{callback_query_id:String(callback.id),text,show_alert:true})
-    if(pluginId==='monitor'&&callback.message?.chat?.id!=null&&callback.message.message_id!=null){
+    await tg(fetcher,token,'answerCallbackQuery',{callback_query_id:String(callback.id),text,show_alert:response?.showAlert??true})
+    if(response?.removeInlineKeyboard&&callback.message?.chat?.id!=null&&callback.message.message_id!=null){
       await tg(fetcher,token,'editMessageReplyMarkup',{chat_id:String(callback.message.chat.id),message_id:callback.message.message_id,reply_markup:{inline_keyboard:[]}})
     }
   } else {
     const message=item.update_body.message
     if (message?.chat?.id!=null) {
       const token=await botTokenFor(pool,item.bot_rid)
-      const staleKeyboard=pluginId==='monitor'&&await isDisabledMonitorKeyboardTap(pool,item.bot_rid,message)
-      await tg(fetcher,token,'sendMessage',{chat_id:String(message.chat.id),text:staleKeyboard?'监控管理插件已停用，旧键盘已移除。':text,reply_to_message_id:message.message_id,allow_sending_without_reply:true,...(staleKeyboard?{reply_markup:{remove_keyboard:true,selective:true}}:{})})
+      await tg(fetcher,token,'sendMessage',{chat_id:String(message.chat.id),text,reply_to_message_id:message.message_id,allow_sending_without_reply:true,...(response?.removeReplyKeyboard?{reply_markup:{remove_keyboard:true,selective:true}}:{})})
     }
   }
   await processed(pool,item.rid,owner)
