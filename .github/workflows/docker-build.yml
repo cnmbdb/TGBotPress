@@ -12,6 +12,7 @@ on:
       - 'packages/plugin-premium/src/index.js'
       - 'packages/plugin-sdk/**'
       - '!src/plugins/plugin-config-links.test.ts'
+      - '!src/server/telegram-keyreply.test.ts'
       - '!.github/workflows/docker-build.yml'
       - '!.github/workflows/publish-plugins.yml'
   pull_request:
@@ -25,6 +26,7 @@ on:
       - 'packages/plugin-premium/src/index.js'
       - 'packages/plugin-sdk/**'
       - '!src/plugins/plugin-config-links.test.ts'
+      - '!src/server/telegram-keyreply.test.ts'
       - '!.github/workflows/docker-build.yml'
       - '!.github/workflows/publish-plugins.yml'
   workflow_dispatch:
