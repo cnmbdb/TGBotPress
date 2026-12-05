@@ -38,6 +38,7 @@ test('plugin configuration links preserve manual status and combine active share
     await isolated.query(await readFile(new URL('../../migrations/043-premium-keyboard-template.sql',import.meta.url),'utf8'))
     await isolated.query(await readFile(new URL('../../migrations/044-cloneproxy-feature-config-links.sql',import.meta.url),'utf8'))
     await isolated.query(await readFile(new URL('../../migrations/045-premium-keyboard-exclusive.sql',import.meta.url),'utf8'))
+    await isolated.query(await readFile(new URL('../../migrations/046-shop-keyboard-exclusive.sql',import.meta.url),'utf8'))
 
     await isolated.query("INSERT INTO t_telegram_bot_command(bot_rid,command,description,command_type) VALUES (9,'buypremium','Membership',1)")
     await isolated.query("INSERT INTO t_telegram_bot_keyreply(bot_rid,monitor_word,opt_type) VALUES (9,'购买会员',4),(9,'/buypremium',1)")
@@ -46,6 +47,8 @@ test('plugin configuration links preserve manual status and combine active share
     await isolated.query("INSERT INTO t_telegram_bot_keyboard(keyboard_name,keyboard_type,status) VALUES ('购买会员',1,0)")
     await isolated.query('INSERT INTO t_telegram_bot_keyreply_keyboard(bot_rid,keyreply_rid,keyboard_rid) VALUES (9,5,3)')
     await isolated.query('INSERT INTO t_telegram_bot_keyreply_keyboard(bot_rid,keyreply_rid,keyboard_rid) VALUES (9,2,7)')
+    await isolated.query("INSERT INTO t_telegram_bot_keyboard(keyboard_name,keyboard_type,inline_type,keyboard_value,status) VALUES ('商城购买按钮',2,2,'buygoods123_1',0),('商城卡密按钮',2,2,'buygoodscdkey52',0),('商城支付按钮',2,2,'buygoodscdkeyconfirmtrx52',0)")
+    await isolated.query('INSERT INTO t_telegram_bot_keyreply_keyboard(bot_rid,keyreply_rid,keyboard_rid) VALUES (9,2,8),(9,2,9),(9,2,10)')
 
     const targets=async(type:string,bot:number,rid:number,name:string|null,opt:number|null)=>{const result=await isolated.query<{targets:string[]}>('SELECT platform_plugin_config_targets($1,$2,$3,$4,$5) AS targets',[type,bot,rid,name,opt]);return result.rows[0].targets.sort()}
     const effective=async(type:string,bot:number,rid:number,name:string|null,opt:number|null)=>{const result=await isolated.query<{effective:boolean}>('SELECT platform_plugin_config_effective($1,$2,$3,$4,$5) AS effective',[type,bot,rid,name,opt]);return result.rows[0].effective}
@@ -64,6 +67,9 @@ test('plugin configuration links preserve manual status and combine active share
     assert.deepEqual(await targets('keyboard',0,4,'开通会员',null),['premium'])
     assert.deepEqual(await targets('keyboard',0,5,'会员客服',null),[])
     assert.deepEqual(await targets('keyboard',0,7,'购买会员',null),['premium'],'membership keyboard name owns its lifecycle even when attached to shared replies')
+    assert.deepEqual(await targets('keyboard',0,8,'商城购买按钮',null),['shop'],'shop callback button owns its lifecycle even when attached to shared replies')
+    assert.deepEqual(await targets('keyboard',0,9,'商城卡密按钮',null),['shop'])
+    assert.deepEqual(await targets('keyboard',0,10,'商城支付按钮',null),['shop'])
     assert.deepEqual(await targets('keyreply_keyboard',9,3,null,null),['premium'])
 
     const cloneCommand=await isolated.query("INSERT INTO t_telegram_bot_command(bot_rid,command,description) VALUES(9,'cloneproxy','Clone proxy entry') RETURNING rid")
@@ -78,6 +84,11 @@ test('plugin configuration links preserve manual status and combine active share
     await isolated.query('UPDATE t_telegram_clone_proxy_config SET is_enable=1 WHERE master_bot_rid=9')
     assert.equal(await effective('keyreply_keyboard',9,2,null,null),true,'turning the bot feature back on restores the keyboard link')
     await isolated.query("UPDATE t_platform_plugin_lifecycle SET state='draining' WHERE plugin_id='premium'")
+    await isolated.query("UPDATE t_platform_plugin_lifecycle SET state='draining' WHERE plugin_id='shop'")
+    assert.equal(await effective('keyboard',0,8,'商城购买按钮',null),false,'shop purchase button does not remain active through shared parent reply plugins')
+    assert.equal(await effective('keyboard',0,9,'商城卡密按钮',null),false)
+    assert.equal(await effective('keyboard',0,10,'商城支付按钮',null),false)
+    await isolated.query("UPDATE t_platform_plugin_lifecycle SET state='active' WHERE plugin_id='shop'")
     assert.equal(await effective('keyboard',0,7,'购买会员',null),false,'the membership keyboard does not remain active through energy/transit parent links')
     assert.equal(await effective('keyboard',0,4,'开通会员',null),false,'the original membership URL button pauses with the plugin')
     assert.equal((await annotatePluginConfigRows(isolated,'keyboard',[{rid:4,keyboard_name:'开通会员'}]))[0].plugin_effective,false)
