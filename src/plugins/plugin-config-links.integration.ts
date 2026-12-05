@@ -33,10 +33,12 @@ test('plugin configuration links preserve manual status and combine active share
     await isolated.query('INSERT INTO t_telegram_bot_keyreply_keyboard(bot_rid,keyreply_rid,keyboard_rid) VALUES (9,1,1),(9,4,2)')
     await isolated.query(await readFile(new URL('../../migrations/028-plugin-telegram-config-links.sql',import.meta.url),'utf8'))
     await isolated.query(await readFile(new URL('../../migrations/040-premium-config-links.sql',import.meta.url),'utf8'))
+    await isolated.query(await readFile(new URL('../../migrations/043-premium-keyboard-template.sql',import.meta.url),'utf8'))
 
     await isolated.query("INSERT INTO t_telegram_bot_command(bot_rid,command,description,command_type) VALUES (9,'buypremium','Membership',1)")
     await isolated.query("INSERT INTO t_telegram_bot_keyreply(bot_rid,monitor_word,opt_type) VALUES (9,'购买会员',4),(9,'/buypremium',1)")
     await isolated.query("INSERT INTO t_telegram_bot_keyboard(keyboard_name,keyboard_value) VALUES ('会员按钮','premium_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')")
+    await isolated.query("INSERT INTO t_telegram_bot_keyboard(keyboard_name,inline_type,keyboard_value,status) VALUES ('开通会员',1,'https://t.me/aaaa',0),('会员客服',1,'https://t.me/help',0),('开通会员',1,'https://t.me/other',1)")
     await isolated.query('INSERT INTO t_telegram_bot_keyreply_keyboard(bot_rid,keyreply_rid,keyboard_rid) VALUES (9,5,3)')
 
     const targets=async(type:string,bot:number,rid:number,name:string|null,opt:number|null)=>{const result=await isolated.query<{targets:string[]}>('SELECT platform_plugin_config_targets($1,$2,$3,$4,$5) AS targets',[type,bot,rid,name,opt]);return result.rows[0].targets.sort()}
@@ -50,14 +52,25 @@ test('plugin configuration links preserve manual status and combine active share
     assert.deepEqual(await targets('keyreply',9,5,'购买会员',4),['premium'])
     assert.deepEqual(await targets('keyreply',9,6,'/buypremium',1),['premium'])
     assert.deepEqual(await targets('keyboard',0,3,'会员按钮',null),['premium'])
+    assert.deepEqual(await targets('keyboard',0,4,'开通会员',null),['premium'])
+    assert.deepEqual(await targets('keyboard',0,5,'会员客服',null),[])
     assert.deepEqual(await targets('keyreply_keyboard',9,3,null,null),['premium'])
     await isolated.query("UPDATE t_platform_plugin_lifecycle SET state='draining' WHERE plugin_id='premium'")
+    assert.equal(await effective('keyboard',0,4,'开通会员',null),false,'the original membership URL button pauses with the plugin')
+    assert.equal((await annotatePluginConfigRows(isolated,'keyboard',[{rid:4,keyboard_name:'开通会员'}]))[0].plugin_effective,false)
+    assert.equal(await effective('keyboard',0,5,'会员客服',null),true,'unrelated URL button remains shared')
+    await setPluginConfigAssociations(isolated,{type:'keyboard',configRid:4,botRid:0,pluginIds:[],actor:'test-admin'})
+    assert.equal(await effective('keyboard',0,4,'开通会员',null),true,'explicit shared override takes precedence')
+    await setPluginConfigAssociations(isolated,{type:'keyboard',configRid:4,botRid:0,pluginIds:[],actor:'test-admin',resetAuto:true})
+    assert.equal(await effective('keyboard',0,4,'开通会员',null),false,'reset restores automatic association')
     for (const [type,bot,rid,name,opt] of [['command',9,3,'buypremium',null],['keyreply',9,5,'购买会员',4],['keyreply',9,6,'/buypremium',1],['keyboard',0,3,'会员按钮',null],['keyreply_keyboard',9,3,null,null]] as const) assert.equal(await effective(type,bot,rid,name,opt),false,`${type} stops with premium`)
     await enqueuePluginConfigRefresh(isolated,'premium')
     const premiumCalls:Array<{commands:Array<{command:string}>}>=[]
     await syncPluginConfigRefresh({pool:isolated,enabled:true,dependencies:{telegram:async(_token,_method,payload)=>{premiumCalls.push(payload as {commands:Array<{command:string}>});return{}},invalidate:async()=>{}}})
     assert.ok(premiumCalls.every(call=>!call.commands.some(command=>command.command==='buypremium')))
     await isolated.query("UPDATE t_platform_plugin_lifecycle SET state='active' WHERE plugin_id='premium'")
+    assert.equal(await effective('keyboard',0,4,'开通会员',null),true,'resume restores the URL button')
+    assert.equal((await isolated.query<{status:number}>('SELECT status FROM t_telegram_bot_keyboard WHERE rid=6')).rows[0].status,1,'manual keyboard switch remains off after resume')
     for (const [type,bot,rid,name,opt] of [['command',9,3,'buypremium',null],['keyreply',9,5,'购买会员',4],['keyboard',0,3,'会员按钮',null],['keyreply_keyboard',9,3,null,null]] as const) assert.equal(await effective(type,bot,rid,name,opt),true,`${type} resumes with premium`)
     await enqueuePluginConfigRefresh(isolated,'premium')
     premiumCalls.length=0
@@ -117,6 +130,6 @@ test('plugin configuration links preserve manual status and combine active share
     assert.equal(preserved.rows[0].status,0,'plugin transitions never rewrite the manual status field')
     const refresh=await isolated.query<{status:string}>('SELECT status FROM t_platform_plugin_config_refresh WHERE bot_rid=9')
     assert.equal(refresh.rows[0].status,'pending')
-    assert.equal((await isolated.query('SELECT count(*)::int AS count FROM t_platform_audit_log')).rows[0].count,5)
+    assert.equal((await isolated.query('SELECT count(*)::int AS count FROM t_platform_audit_log')).rows[0].count,7)
   }finally{await db.query('DROP SCHEMA "'+schema+'" CASCADE')}
 })
