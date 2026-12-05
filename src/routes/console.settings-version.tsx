@@ -57,6 +57,7 @@ function SettingsVersionPage() {
   const [error, setError] = useState("")
   const [unavailableAttempt, setUnavailableAttempt] = useState(false)
   const me = useQuery({ queryKey: ["me"], queryFn: () => api<AdminIdentity>("/api/me/"), retry: false, staleTime: 60_000 })
+  const deployment = useQuery({ queryKey: ['railway-deployment'], queryFn: () => api<{ status: string | null; error: string | null }>('/api/settings-version?deployment=1'), enabled: Boolean(me.data), retry: false, refetchInterval: 5000, refetchIntervalInBackground: true })
   const status = useQuery({ queryKey: ["settings-version"], queryFn: () => api<VersionStatus>("/api/settings-version?refresh=1"), enabled: Boolean(me.data), retry: false, staleTime: 30_000, refetchInterval: 3 * 24 * 60 * 60 * 1000, refetchIntervalInBackground: true, refetchOnMount: "always" })
   const refresh = () => { setNotice(""); setError(""); void status.refetch() }
   const autoUpdate = useMutation({
@@ -72,6 +73,7 @@ function SettingsVersionPage() {
       setSelected(null)
       setNotice(result.message)
       setError(result.ok ? "" : result.message)
+      await client.invalidateQueries({ queryKey: ['railway-deployment'] })
       await client.invalidateQueries({ queryKey: ["settings-version"] })
     },
     onError: reason => {
@@ -92,6 +94,8 @@ function SettingsVersionPage() {
   return <AdminShell user={user} title="版本更新" activeRoute="admin.setting.app_version.index" onRefresh={refresh} onLogout={() => logout.mutate()}>
     <main className="mx-auto grid max-w-6xl gap-4 p-4 sm:p-6">
       {(error || notice) && <div role={error ? "alert" : "status"} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${error ? "border-destructive/30 bg-destructive/5 text-destructive" : "bg-card text-muted-foreground"}`}>{error ? <CircleAlert className="size-4 shrink-0" /> : <Check className="size-4 shrink-0" />}{error || notice}</div>}
+      {deployment.data?.status && <div role="status" className="rounded-lg border bg-card px-3 py-2 text-sm text-muted-foreground">Railway 部署状态：{({ INITIALIZING: '初始化', WAITING: '等待部署', QUEUED: '排队中', BUILDING: '构建中', DEPLOYING: '部署及健康检查中', SUCCESS: '部署成功', FAILED: '部署失败', CRASHED: '服务崩溃' } as Record<string,string>)[deployment.data.status] || deployment.data.status}</div>}
+      {deployment.data?.error && <div role="alert" className="rounded-lg border bg-card px-3 py-2 text-sm text-muted-foreground">{deployment.data.error}</div>}
       {status.isError && <section role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><CircleAlert className="size-4" />{status.error instanceof ApiError ? status.error.message : "版本状态读取失败"}<Button className="ml-auto" variant="outline" size="sm" onClick={refresh}>重试</Button></section>}
       {status.isPending && <div className="flex items-center gap-2 rounded-lg border bg-card p-4 text-sm text-muted-foreground"><RefreshCw className="size-4 animate-spin" />正在读取版本状态…</div>}
       {data && <>
