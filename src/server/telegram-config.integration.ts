@@ -18,7 +18,7 @@ const tables=['t_telegram_bot','t_telegram_bot_command','t_telegram_bot_keyboard
 await pool.query(`CREATE SCHEMA ${schema};
 CREATE TABLE t_telegram_bot(rid serial PRIMARY KEY,bot_token text,bot_firstname text,bot_username text);
 CREATE TABLE t_telegram_bot_command(rid serial PRIMARY KEY,bot_rid int,command_type int,command text,description text,seq_sn int,create_by int,create_time timestamp,update_by int,update_time timestamp);
-CREATE TABLE t_telegram_bot_keyboard(rid serial PRIMARY KEY,keyboard_type int,keyboard_name text,keyboard_icon_custom_emoji_id text,inline_type int,keyboard_value text,seq_sn int,status int,create_by int,create_time timestamp,update_by int,update_time timestamp);
+CREATE TABLE t_telegram_bot_keyboard(rid serial PRIMARY KEY,keyboard_type int,keyboard_name text,keyboard_icon_custom_emoji_id text,keyboard_style text,inline_type int,keyboard_value text,seq_sn int,status int,create_by int,create_time timestamp,update_by int,update_time timestamp);
 CREATE TABLE t_telegram_bot_keyreply_keyboard(rid serial PRIMARY KEY,keyboard_rid int,bot_rid int);
 CREATE TABLE t_telegram_bot_ad_keyboard(rid serial PRIMARY KEY,keyboard_rid int,bot_rid int);
 CREATE TABLE t_platform_audit_log(id serial PRIMARY KEY,admin_id int,action text,resource_id int);`)

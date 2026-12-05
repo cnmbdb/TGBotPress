@@ -9,7 +9,7 @@ type Ad = {
 }
 type Keyboard = {
   keyboard_name: string; keyboard_icon_custom_emoji_id: string | null; keyboard_type: number
-  inline_type: number; keyboard_value: string
+  keyboard_style?: 'primary' | 'success' | 'danger' | null; inline_type: number; keyboard_value: string
 }
 type RateConfig = { exchange_rate: string | number; receive_wallet: string; show_notes: string | null }
 type User = { tg_uid: string | number }
@@ -35,12 +35,14 @@ function normalizeEmojiId(value: unknown) {
 }
 function replyButton(keyboard: Keyboard) {
   const icon = normalizeEmojiId(keyboard.keyboard_icon_custom_emoji_id)
-  return icon ? { text: keyboard.keyboard_name, icon_custom_emoji_id: icon } : keyboard.keyboard_name
+  const style = keyboard.keyboard_style ?? undefined
+  return icon || style ? { text: keyboard.keyboard_name, ...(icon ? { icon_custom_emoji_id: icon } : {}), ...(style ? { style } : {}) } : keyboard.keyboard_name
 }
 function inlineButton(keyboard: Keyboard) {
   const button: Record<string, string> = { text: keyboard.keyboard_name }
   const icon = normalizeEmojiId(keyboard.keyboard_icon_custom_emoji_id)
   if (icon) button.icon_custom_emoji_id = icon
+  if (keyboard.keyboard_style) button.style = keyboard.keyboard_style
   if (Number(keyboard.inline_type) === 1) button.url = keyboard.keyboard_value
   else button.callback_data = keyboard.keyboard_value
   return button
@@ -105,7 +107,7 @@ async function claimAd(pool: Database, ad: Ad, now: number, shouldContinue: () =
 }
 async function readKeyboard(pool: Database, ad: Ad) {
   return (await pool.query<Keyboard>(
-    'SELECT b.keyboard_name,b.keyboard_icon_custom_emoji_id,b.keyboard_type,b.inline_type,b.keyboard_value ' +
+    'SELECT b.keyboard_name,b.keyboard_icon_custom_emoji_id,b.keyboard_type,b.keyboard_style,b.inline_type,b.keyboard_value ' +
     'FROM t_telegram_bot_ad_keyboard a JOIN t_telegram_bot_keyboard b ON a.keyboard_rid=b.rid ' +
     "WHERE a.bot_rid=$1 AND a.ad_rid=$2 AND b.status=0 AND platform_plugin_config_effective('keyboard',0,b.rid,b.keyboard_name,NULL) ORDER BY b.seq_sn DESC", [ad.bot_rid, ad.rid],
   )).rows

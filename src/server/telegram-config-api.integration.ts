@@ -19,7 +19,7 @@ await setup.query('CREATE TABLE t_role_has_permissions(permission_id bigint NOT 
 await setup.query('CREATE TABLE t_platform_audit_log(id bigserial PRIMARY KEY,admin_id bigint NOT NULL,action text NOT NULL,resource_id bigint)')
 await setup.query('CREATE TABLE t_telegram_bot(rid bigserial PRIMARY KEY,bot_token text,bot_firstname text,bot_username text)')
 await setup.query('CREATE TABLE t_telegram_bot_command(rid bigserial PRIMARY KEY,bot_rid bigint,command_type integer,command text,description text,seq_sn integer,create_by bigint,create_time timestamp,update_by bigint,update_time timestamp)')
-await setup.query('CREATE TABLE t_telegram_bot_keyboard(rid bigserial PRIMARY KEY,keyboard_type integer,keyboard_name text,keyboard_icon_custom_emoji_id text,inline_type integer,keyboard_value text,seq_sn integer,status integer,create_by bigint,create_time timestamp,update_by bigint,update_time timestamp)')
+await setup.query('CREATE TABLE t_telegram_bot_keyboard(rid bigserial PRIMARY KEY,keyboard_type integer,keyboard_name text,keyboard_icon_custom_emoji_id text,keyboard_style text,inline_type integer,keyboard_value text,seq_sn integer,status integer,create_by bigint,create_time timestamp,update_by bigint,update_time timestamp)')
 await setup.query('CREATE TABLE t_telegram_bot_keyreply_keyboard(rid bigserial PRIMARY KEY,keyboard_rid bigint,bot_rid bigint)')
 await setup.query('CREATE TABLE t_telegram_bot_ad_keyboard(rid bigserial PRIMARY KEY,keyboard_rid bigint,bot_rid bigint)')
 await setup.query("INSERT INTO t_sys_config(config_key,config_val) VALUES('license_activation','{\"auth_code\":\"fixture\"}')")

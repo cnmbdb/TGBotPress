@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg'
 import { BotServiceError, invalidateLegacyBotCache, telegramRequest, type BotDependencies } from './bot-service.server'
 import type { ConfigKind } from '../config/telegram-config'
 export type CommandInput={bot_rid:number;command_type:number;command:string;description:string;seq_sn:number}
-export type KeyboardInput={keyboard_type:number;keyboard_name:string;keyboard_icon_custom_emoji_id:string|null;inline_type:number;keyboard_value:string;seq_sn:number}
+export type KeyboardInput={keyboard_type:number;keyboard_name:string;keyboard_icon_custom_emoji_id:string|null;keyboard_style?:'primary'|'success'|'danger'|null;inline_type:number;keyboard_value:string;seq_sn:number}
 type Dependencies=Pick<BotDependencies,'invalidate'|'telegram'>
 const tableFor={command:'t_telegram_bot_command',keyboard:'t_telegram_bot_keyboard'} as const
 export function normalizeCustomEmojiId(value:string) {
@@ -65,11 +65,11 @@ export class TelegramConfigService {
   async saveKeyboard(data:KeyboardInput,actor:string,rid?:number){
     return this.transaction('keyboard',rid?'update':'add',actor,async client=>{
       if(rid&&!(await client.query('SELECT rid FROM t_telegram_bot_keyboard WHERE rid=$1 FOR UPDATE',[rid])).rowCount)throw new BotServiceError(404,'键盘不存在')
-      const duplicate=[data.keyboard_name,data.keyboard_icon_custom_emoji_id,data.keyboard_type,data.inline_type,data.keyboard_value]
+      const duplicate=[data.keyboard_name,data.keyboard_icon_custom_emoji_id,data.keyboard_type,data.inline_type,data.keyboard_value,data.keyboard_style??null]
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('keyboard:' || $1,0))",[JSON.stringify(duplicate)])
-      if((await client.query('SELECT rid FROM t_telegram_bot_keyboard WHERE keyboard_name=$1 AND keyboard_icon_custom_emoji_id IS NOT DISTINCT FROM $2 AND keyboard_type=$3 AND inline_type=$4 AND keyboard_value=$5 AND rid<>$6',[...duplicate,rid||0])).rowCount)throw new BotServiceError(409,'相同键盘已存在')
-      const values=[data.keyboard_type,data.keyboard_name,data.keyboard_icon_custom_emoji_id,data.inline_type,data.keyboard_value,data.seq_sn,actor]
-      const result=rid?await client.query('UPDATE t_telegram_bot_keyboard SET keyboard_type=$1,keyboard_name=$2,keyboard_icon_custom_emoji_id=$3,inline_type=$4,keyboard_value=$5,seq_sn=$6,update_by=$7,update_time=now() WHERE rid=$8 RETURNING rid',[...values,rid]):await client.query('INSERT INTO t_telegram_bot_keyboard(keyboard_type,keyboard_name,keyboard_icon_custom_emoji_id,inline_type,keyboard_value,seq_sn,status,create_by,create_time,update_by,update_time) VALUES($1,$2,$3,$4,$5,$6,0,$7,now(),$7,now()) RETURNING rid',values)
+      if((await client.query('SELECT rid FROM t_telegram_bot_keyboard WHERE keyboard_name=$1 AND keyboard_icon_custom_emoji_id IS NOT DISTINCT FROM $2 AND keyboard_type=$3 AND inline_type=$4 AND keyboard_value=$5 AND keyboard_style IS NOT DISTINCT FROM $6 AND rid<>$7',[...duplicate,rid||0])).rowCount)throw new BotServiceError(409,'相同键盘已存在')
+      const values=[data.keyboard_type,data.keyboard_name,data.keyboard_icon_custom_emoji_id,data.inline_type,data.keyboard_value,data.keyboard_style??null,data.seq_sn,actor]
+      const result=rid?await client.query('UPDATE t_telegram_bot_keyboard SET keyboard_type=$1,keyboard_name=$2,keyboard_icon_custom_emoji_id=$3,inline_type=$4,keyboard_value=$5,keyboard_style=$6,seq_sn=$7,update_by=$8,update_time=now() WHERE rid=$9 RETURNING rid',[...values,rid]):await client.query('INSERT INTO t_telegram_bot_keyboard(keyboard_type,keyboard_name,keyboard_icon_custom_emoji_id,inline_type,keyboard_value,keyboard_style,seq_sn,status,create_by,create_time,update_by,update_time) VALUES($1,$2,$3,$4,$5,$6,$7,0,$8,now(),$8,now()) RETURNING rid',values)
       const id=result.rows[0].rid
       const bots=await client.query('SELECT bot_rid FROM t_telegram_bot_keyreply_keyboard WHERE keyboard_rid=$1 UNION SELECT bot_rid FROM t_telegram_bot_ad_keyboard WHERE keyboard_rid=$1',[id])
       return {rid:id,bots:bots.rows.map(row=>row.bot_rid)}

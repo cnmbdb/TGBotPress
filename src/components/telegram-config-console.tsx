@@ -36,7 +36,7 @@ export function TelegramConfigConsole({kind}:{kind:ConfigKind}){
  function close(){if(!mutation.isPending)setSelection(null)}
  function submit(){if(!selection)return;const {action,row,enabled}=selection;const body:Record<string,unknown>={action,...(row?{rid:row.rid}:{})};if(action==='add'||action==='update')for(const field of config.fields)body[field.key]=form[field.key]||field.initial||'';if(action==='sync')body.bot_rid=form.bot_rid;if(action==='copy')Object.assign(body,{source:form.source,target:form.target,confirm:overwrite});if(action==='status')body.enabled=enabled;mutation.mutate(body)}
  const permissions=data.data?.permissions
- const summaryKeys=kind==='command'?['bot_rid','command','description','command_type']:['keyboard_name','keyboard_type','inline_type','keyboard_value']
+ const summaryKeys=kind==='command'?['bot_rid','command','description','command_type']:['keyboard_name','keyboard_type','keyboard_style','inline_type','keyboard_value']
  const formatValue=(row:Row,key:string)=>{const field=config.fields.find(item=>item.key===key);const value=row[key];return field?.type==='bot'?(row.bot_firstname||row.bot_username||`#${value}`):field?.options?.[String(value)]||String(value??'—')}
  const association=(item:Row)=><PluginConfigAssociation type={kind} rid={item.rid} botRid={kind==='keyboard'?0:Number(item.bot_rid??0)} pluginIds={Array.isArray(item.plugin_ids)?item.plugin_ids as string[]:[]} pluginNames={Array.isArray(item.plugin_names)?item.plugin_names as string[]:[]} effective={item.plugin_effective!==false} manual={item.plugin_manual_override===true} canEdit={Boolean(permissions?.update)} invalidateKey={['telegram-config',kind]} />
  const columns=useMemo<ColumnDef<Row>[]>(()=>[

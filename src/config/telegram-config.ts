@@ -12,6 +12,7 @@ export const telegramConfig = {
     {key:'keyboard_type',label:'键盘类型',type:'select',options:{'1':'键盘','2':'内联按钮'},initial:'1'},
     {key:'keyboard_name',label:'键盘名称',type:'text',max:20,required:true},
     {key:'keyboard_icon_custom_emoji_id',label:'TG Emoji ID',type:'text',max:500},
+    {key:'keyboard_style',label:'按钮颜色',type:'select',options:{default:'默认',primary:'蓝色',success:'绿色',danger:'红色'},initial:'default'},
     {key:'inline_type',label:'内联按钮类型',type:'select',options:{'0':'—','1':'URL','2':'回调'},initial:'0'},
     {key:'keyboard_value',label:'内联按钮值',type:'text',max:500,initial:'-'},
     {key:'seq_sn',label:'排序',type:'number',initial:'0'},

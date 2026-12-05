@@ -94,7 +94,7 @@ function chunks<T>(items: T[], size: number): T[][] {
 }
 
 async function notificationMarkup(pool: Database, botRid: number, keyreplyRid: number): Promise<Record<string, unknown>> {
-  const result = await pool.query<{ keyboard_name: string; keyboard_icon_custom_emoji_id: string | null; keyboard_type: number; inline_type: number; keyboard_value: string }>(`SELECT b.keyboard_name,b.keyboard_icon_custom_emoji_id,b.keyboard_type,b.inline_type,b.keyboard_value
+  const result = await pool.query<{ keyboard_name: string; keyboard_icon_custom_emoji_id: string | null; keyboard_type: number; keyboard_style?: 'primary'|'success'|'danger'|null; inline_type: number; keyboard_value: string }>(`SELECT b.keyboard_name,b.keyboard_icon_custom_emoji_id,b.keyboard_type,b.keyboard_style,b.inline_type,b.keyboard_value
     FROM t_telegram_bot_keyreply_keyboard AS a JOIN t_telegram_bot_keyboard AS b ON b.rid=a.keyboard_rid
     WHERE a.bot_rid=$1 AND a.keyreply_rid=$2 AND b.status=0
       AND platform_plugin_config_effective('keyreply_keyboard',a.bot_rid,a.rid,NULL,NULL)
@@ -105,7 +105,7 @@ async function notificationMarkup(pool: Database, botRid: number, keyreplyRid: n
   if (Number(rows[0].keyboard_type) === 1) {
     const buttons = rows.filter(row => Number(row.keyboard_type) === 1 && row.keyboard_name.trim()).map(row => {
       const emojiId = normalizeEmojiId(row.keyboard_icon_custom_emoji_id)
-      return emojiId ? { text: row.keyboard_name, icon_custom_emoji_id: emojiId } : row.keyboard_name
+      return emojiId || row.keyboard_style ? { text: row.keyboard_name, ...(emojiId ? { icon_custom_emoji_id: emojiId } : {}), ...(row.keyboard_style ? { style: row.keyboard_style } : {}) } : row.keyboard_name
     })
     return { keyboard: chunks(buttons, 3), resize_keyboard: true, one_time_keyboard: false, selective: true }
   }
@@ -113,6 +113,7 @@ async function notificationMarkup(pool: Database, botRid: number, keyreplyRid: n
     const button: Record<string, string> = { text: row.keyboard_name }
     const emojiId = normalizeEmojiId(row.keyboard_icon_custom_emoji_id)
     if (emojiId) button.icon_custom_emoji_id = emojiId
+    if (row.keyboard_style) button.style = row.keyboard_style
     if (Number(row.inline_type) === 1) button.url = row.keyboard_value
     else button.callback_data = row.keyboard_value
     return button
