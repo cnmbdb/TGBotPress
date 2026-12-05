@@ -25,7 +25,7 @@ const bridge = { 'react': React, 'react/jsx-runtime': JSXRuntime, '@tanstack/rea
   '@/components/ui/table': Table, '@/components/ui/tabs': Tabs, '@/components/ui/textarea': Textarea,
   '@/lib/api': Api, '@/lib/i18n': I18n }
 
-export function PluginAdminPage({ plugin, page }: { plugin: 'energy'; page: string }) {
+export function PluginAdminPage({ plugin, page }: { plugin: string; page: string }) {
   const [component, setComponent] = useState<ComponentType | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
