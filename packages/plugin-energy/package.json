@@ -1,6 +1,6 @@
 {
   "name": "@tgbotpress/plugin-energy",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "type": "module",
   "publishConfig": {
     "registry": "https://registry.npmjs.org"
@@ -18,9 +18,9 @@
       "types": "./src/poll.d.ts",
       "import": "./src/poll.js"
     },
-    "./demo-data": {
-      "types": "./src/demo-data.d.ts",
-      "import": "./src/demo-data.js"
+    "./initialize": {
+      "types": "./src/initialize.d.ts",
+      "import": "./src/initialize.js"
     },
     "./nl-api": {
       "types": "./src/nl-api.d.ts",
