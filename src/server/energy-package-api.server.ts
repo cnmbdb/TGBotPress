@@ -20,6 +20,7 @@ const fields = {
   energy_amount: z.coerce.number().int().min(65_000).max(2_147_483_647),
   energy_day: z.coerce.number().int().refine(value => [0, 1, 3].includes(value), '套餐期限无效'),
   trx_price: money,
+  usdt_price: z.preprocess(value => value === '' || value === undefined || value === null ? '0' : value, money),
   agent_trx_price: agentMoney,
   seq_sn: seq,
   show_notes: z.string().trim().max(1000).default(''),
@@ -129,12 +130,12 @@ export function energyPackageApi(request: Request) {
             catch (error) { await client.query('ROLLBACK'); if (error instanceof BotServiceError) return Response.json({ message: error.message }, { status: error.status, headers }); throw error }
           }
           if (actionName === 'create') {
-            const created = await client.query(`INSERT INTO t_energy_platform_package(bot_rid,package_type,package_name,energy_amount,energy_day,trx_price,agent_trx_price,seq_sn,callback_data,show_notes,create_time)
-              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()) RETURNING rid`, [input.bot_rid, input.package_type, input.package_name, input.energy_amount, input.energy_day, input.trx_price, input.agent_trx_price, input.seq_sn, `energy_${randomUUID().replaceAll('-', '')}`, input.show_notes])
+            const created = await client.query(`INSERT INTO t_energy_platform_package(bot_rid,package_type,package_name,energy_amount,energy_day,trx_price,usdt_price,agent_trx_price,seq_sn,callback_data,show_notes,create_time)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now()) RETURNING rid`, [input.bot_rid, input.package_type, input.package_name, input.energy_amount, input.energy_day, input.trx_price, input.usdt_price, input.agent_trx_price, input.seq_sn, `energy_${randomUUID().replaceAll('-', '')}`, input.show_notes])
             resourceId = created.rows[0].rid; message = '能量套餐已添加'
           } else {
             const updated = await client.query(`UPDATE t_energy_platform_package SET bot_rid=$2,package_type=$3,package_name=$4,energy_amount=$5,energy_day=$6,
-              trx_price=$7,agent_trx_price=$8,seq_sn=$9,show_notes=$10,package_pic=$11,update_time=now() WHERE rid=$1 RETURNING rid`, [input.rid, input.bot_rid, input.package_type, input.package_name, input.energy_amount, input.energy_day, input.trx_price, input.agent_trx_price, input.seq_sn, input.show_notes, packagePic])
+              trx_price=$7,usdt_price=$8,agent_trx_price=$9,seq_sn=$10,show_notes=$11,package_pic=$12,update_time=now() WHERE rid=$1 RETURNING rid`, [input.rid, input.bot_rid, input.package_type, input.package_name, input.energy_amount, input.energy_day, input.trx_price, input.usdt_price, input.agent_trx_price, input.seq_sn, input.show_notes, packagePic])
             resourceId = updated.rows[0].rid; message = '能量套餐已更新'
           }
         } else if (actionName === 'status') {
@@ -165,8 +166,8 @@ export function energyPackageApi(request: Request) {
           const source = await client.query('SELECT count(*)::int AS total FROM t_energy_platform_package WHERE bot_rid=$1', [input.sourceBotRid])
           if (!Number(source.rows[0].total)) { await client.query('ROLLBACK'); return Response.json({ message: '来源机器人无数据可复制' }, { status: 400, headers }) }
           await client.query('DELETE FROM t_energy_platform_package WHERE bot_rid=$1', [input.targetBotRid])
-          const copied = await client.query(`INSERT INTO t_energy_platform_package(bot_rid,package_type,package_name,energy_amount,energy_day,trx_price,agent_trx_price,status,seq_sn,create_time,callback_data,show_notes,package_pic)
-            SELECT $2,package_type,package_name,energy_amount,energy_day,trx_price,agent_trx_price,status,seq_sn,now(),'energy_'||md5(random()::text||clock_timestamp()::text),show_notes,package_pic
+          const copied = await client.query(`INSERT INTO t_energy_platform_package(bot_rid,package_type,package_name,energy_amount,energy_day,trx_price,usdt_price,agent_trx_price,status,seq_sn,create_time,callback_data,show_notes,package_pic)
+            SELECT $2,package_type,package_name,energy_amount,energy_day,trx_price,usdt_price,agent_trx_price,status,seq_sn,now(),'energy_'||md5(random()::text||clock_timestamp()::text),show_notes,package_pic
             FROM t_energy_platform_package WHERE bot_rid=$1 ORDER BY rid RETURNING rid`, [input.sourceBotRid, input.targetBotRid])
           resourceId = copied.rows[0]?.rid ?? null; message = `已复制 ${copied.rowCount} 个套餐，并覆盖目标机器人原套餐`
         }

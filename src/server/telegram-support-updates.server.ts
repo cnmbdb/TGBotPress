@@ -10,6 +10,7 @@ import { analyzeMessage } from './moderation-scan.server'
 import { telegramCalculatorReply } from './telegram-calculator'
 import { handleTelegramKeywordReply, telegramKeyreplyClaimable, telegramKeyreplyClaimPredicate } from './telegram-keyreply.server'
 import { energyBalancePurchaseCallback, energyBalancePurchaseClaimPredicate, energyBalancePurchaseReplyClaimPredicate, handleEnergyBalancePurchaseCallback } from './telegram-energy-balance-purchases.server'
+import { energyBalancePaymentOptions } from '@tgbotpress/plugin-energy/payment-options'
 import { handleTelegramEnergyBishuBind, telegramEnergyBishuBindClaimPredicate } from './telegram-energy-bishu-bind.server'
 import { handleTelegramExchangeRate, telegramExchangeRateClaimPredicate } from './telegram-exchange-rate.server'
 import { telegramTradeStatisticsClaimPredicate, telegramTradeStatisticsMessage } from './telegram-trade-statistics.server'
@@ -1834,15 +1835,17 @@ async function handleEnergyPlatformPackageCallback(pool: Database, fetcher: type
   if (!selected) return false
   const token = await botTokenFor(pool, botRid)
   if (selected.callback.id != null) await tg(fetcher, token, 'answerCallbackQuery', { callback_query_id: String(selected.callback.id) })
-  const result = await pool.query<{ rid: number; package_name: string; energy_amount: number; trx_price: string; show_notes: string | null; receive_wallet: string | null; package_pic: string | null }>('SELECT p.rid,p.package_name,p.energy_amount,p.trx_price::text AS trx_price,p.show_notes,p.package_pic,b.receive_wallet\n    FROM t_energy_platform_package p JOIN t_energy_platform_bot b ON b.bot_rid=p.bot_rid\n    WHERE p.bot_rid=$1 AND p.callback_data=$2 AND p.status=0 AND b.status=0 LIMIT 1', [botRid, selected.data])
+  const result = await pool.query<{ rid: number; package_name: string; energy_amount: number; trx_price: string; usdt_price: string; show_notes: string | null; receive_wallet: string | null; package_pic: string | null }>('SELECT p.rid,p.package_name,p.energy_amount,p.trx_price::text AS trx_price,p.usdt_price::text AS usdt_price,p.show_notes,p.package_pic,b.receive_wallet\n    FROM t_energy_platform_package p JOIN t_energy_platform_bot b ON b.bot_rid=p.bot_rid\n    WHERE p.bot_rid=$1 AND p.callback_data=$2 AND p.status=0 AND b.status=0 LIMIT 1', [botRid, selected.data])
   const packageData = result.rows[0]
-  const replyMarkup = packageData ? { inline_keyboard: [
-    [{ text: 'TRX 余额购买', callback_data: 'balancebuytrx' + packageData.rid }, { text: 'USDT 余额购买', callback_data: 'balancebuyusd' + packageData.rid }],
+  const paymentOptions = packageData ? energyBalancePaymentOptions({ trxPrice: packageData.trx_price, usdtPrice: packageData.usdt_price }) : []
+  const replyMarkup = { inline_keyboard: [
+    ...paymentOptions.map(option => [{ text: option.label, callback_data: `balancebuy${option.payment}${packageData!.rid}` }]),
     [{ text: '🔄重新选择套餐', callback_data: '/buyenergy' }],
-  ] } : { inline_keyboard: [[{ text: '🔄重新选择套餐', callback_data: '/buyenergy' }]] }
+  ] }
   const username = selected.username ? '@' + escapeTelegramHtml(selected.username) + ' ' : ''
   const text = packageData
-    ? username + '<b>您好！请仔细核对支付金额和支付地址</b>\n\n' + (packageData.show_notes ?? '') + '\n➖➖➖➖➖➖➖➖\n<b>🟢当前套餐：' + escapeTelegramHtml(packageData.package_name) + '</b>\n<b>🟢套餐能量：</b>' + packageData.energy_amount + ' (24小时恢复满)\n<b>🟢支付金额：</b><code>' + escapeTelegramHtml(packageData.trx_price) + '</code> <b>TRX</b> (点击金额复制)\n<b>🟢支付地址：</b><code>' + escapeTelegramHtml(String(packageData.receive_wallet ?? '')) + '</code>\n➖➖➖➖➖➖➖➖\n⚠️付款成功后,能量将自动发货到付款地址\n⚠️<b>点击地址复制，点击金额复制，金额或者地址错误将无法追回！</b>'
+    ? paymentOptions.length ? username + '<b>请核对套餐和购买地址，再选择余额支付方式</b>\\n\\n' + (packageData.show_notes ?? '') + '\\n➖➖➖➖➖➖➖➖\\n<b>当前套餐：</b>' + escapeTelegramHtml(packageData.package_name) + '\\n<b>套餐能量：</b>' + packageData.energy_amount + '\\n' + paymentOptions.map(option => `<b>${option.label}：</b><code>${escapeTelegramHtml(option.payment === 'trx' ? packageData.trx_price : packageData.usdt_price)}</code>\\n`).join('') + '<b>购买地址：</b><code>' + escapeTelegramHtml(String(packageData.receive_wallet ?? '')) + '</code>\\n付款成功后，能量将自动发货到购买地址。'
+      : username + '<b>此套餐尚未设置有效售价，暂不能使用余额购买，请联系管理员。</b>'
     : username + '<b>您好！该套餐已暂停购买，请选择其他套餐！</b>'
   const photo = packageData?.package_pic
   let sent: Tg

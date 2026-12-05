@@ -19,12 +19,13 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
+          POSTGRES_USER: tg_energy_package_test_user
           POSTGRES_PASSWORD: integration-test
-          POSTGRES_DB: integration_test
+          POSTGRES_DB: tg_energy_package_test_db
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d integration_test"
+          --health-cmd "pg_isready -U tg_energy_package_test_user -d tg_energy_package_test_db"
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
@@ -36,9 +37,13 @@ jobs:
         env:
           PLATFORM_DB_HOST: 127.0.0.1
           DB_PORT: '5432'
-          DB_DATABASE: integration_test
-          DB_USERNAME: postgres
+          DB_DATABASE: tg_energy_package_test_db
+          DB_USERNAME: tg_energy_package_test_user
           DB_PASSWORD: integration-test
+      - run: npx tsx --test src/server/energy-package-api.integration.ts
+        env:
+          TG_ENERGY_PACKAGE_TEST_DB_URL: postgres://tg_energy_package_test_user:integration-test@127.0.0.1:5432/tg_energy_package_test_db
+          TG_ENERGY_PACKAGE_TEST_ALLOW_PRIVATE_DB: '1'
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -53,11 +58,11 @@ jobs:
       - run: npm run typecheck
       - run: node packages/plugin-energy/scripts/build-ui.mjs && git diff --exit-code -- packages/plugin-energy/src/admin-ui.js packages/plugin-energy/src/admin-ui.css
       - run: node --test packages/plugin-energy/test/admin-ui.test.mjs
+      - run: node --test packages/plugin-energy/test/payment-options.test.mjs
       - run: node --test scripts/builtin-plugin-runtime-imports.test.mjs
       - run: node --test packages/plugin-energy/test/initialize.test.js
       - run: node --test packages/plugin-transit/test/readiness.test.js
       - run: node --test scripts/builtin-package-update-node-options.test.mjs scripts/builtin-plugin-overrides.test.mjs
-      - run: node --test packages/plugin-energy/test/nl-api.test.mjs
       - run: node --test packages/plugin-energy/test/nl-api.test.mjs
       - run: npx tsx --test src/plugins/package-installer.test.ts src/plugins/plugin-deployment.test.ts src/plugins/plugin-runtime.test.ts src/plugins/cloneproxy/lifecycle.test.ts
       - name: Publish missing package versions

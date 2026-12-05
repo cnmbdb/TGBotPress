@@ -93,7 +93,7 @@ test('energy platform package callback shows the active package and native purch
     if (sql.startsWith('WITH candidates')) return { rows: [update], rowCount: 1 }
     if (sql === 'SELECT bot_token FROM t_telegram_bot WHERE rid=$1') return { rows: [{ bot_token: token }], rowCount: 1 }
     if (sql.startsWith('SELECT p.rid,p.package_name')) return { rows: [{
-      rid: 81, package_name: '能量 <套餐>', energy_amount: 65000, trx_price: '1.25',
+      rid: 81, package_name: '能量 <套餐>', energy_amount: 65000, trx_price: '1.25', usdt_price: '0.00',
       show_notes: '付款说明：<b>保留格式</b>', receive_wallet: 'T<Wallet&>', package_pic: 'https://media.example.test/package.png',
     }], rowCount: 1 }
     return { rows: [], rowCount: 1 }
@@ -112,7 +112,7 @@ test('energy platform package callback shows the active package and native purch
     assert.ok(requests[1].payload.caption.includes('T&lt;Wallet&amp;&gt;'))
     assert.ok(requests[1].payload.caption.includes('@alice&lt;&amp;'))
     assert.deepEqual(requests[1].payload.reply_markup.inline_keyboard, [
-      [{ text: 'TRX 余额购买', callback_data: 'balancebuytrx81' }, { text: 'USDT 余额购买', callback_data: 'balancebuyusd81' }],
+      [{ text: 'TRX 余额购买', callback_data: 'balancebuytrx81' }],
       [{ text: '🔄重新选择套餐', callback_data: '/buyenergy' }],
     ])
     assert.ok(statements.some(row => row.sql.startsWith("UPDATE t_platform_telegram_update SET status='processed'")))
