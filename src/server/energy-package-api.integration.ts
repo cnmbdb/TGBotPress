@@ -15,6 +15,7 @@ for(const sql of [
 'CREATE TABLE t_admin(id bigint PRIMARY KEY,name text,password text,status smallint DEFAULT 1)',
 'CREATE TABLE t_admin_device_session(rid bigserial PRIMARY KEY,admin_id bigint,session_hash char(64),login_time timestamp,last_seen_at timestamp,expires_at timestamp,revoked_at timestamp)',
 'CREATE TABLE t_platform_session(token_hash char(64) PRIMARY KEY,admin_id bigint,device_session_id bigint,expires_at timestamp)',
+'CREATE TABLE t_platform_cloudflare_security(rid integer PRIMARY KEY DEFAULT 1,config_ciphertext text NOT NULL,updated_at timestamptz NOT NULL DEFAULT now())',
 'CREATE TABLE t_sys_config(rid bigserial PRIMARY KEY,config_key text,config_val text)',
 "CREATE TABLE t_roles(id bigserial PRIMARY KEY,name text,guard_name text DEFAULT 'web')",
 "CREATE TABLE t_permissions(id bigserial PRIMARY KEY,name text,guard_name text DEFAULT 'web',route text,pid int)",
