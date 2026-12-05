@@ -1,6 +1,6 @@
 {
   "name": "@tgbotpress/plugin-monitor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "publishConfig": {
     "registry": "https://registry.npmjs.org"
@@ -17,6 +17,14 @@
     "./block.js": {
       "types": "./src/block.d.ts",
       "import": "./src/block.js"
+    },
+    "./lifecycle-hooks": {
+      "types": "./src/lifecycle-hooks.d.ts",
+      "import": "./src/lifecycle-hooks.js"
+    },
+    "./lifecycle-hooks.js": {
+      "types": "./src/lifecycle-hooks.d.ts",
+      "import": "./src/lifecycle-hooks.js"
     }
   },
   "files": [
