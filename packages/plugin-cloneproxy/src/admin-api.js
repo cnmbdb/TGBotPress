@@ -202,7 +202,7 @@ function createCloneProxyApi(services) {
             return Response.json({ message: "\u8BF7\u9009\u62E9\u6709\u6548\u7684\u4E3B\u673A\u5668\u4EBA" }, { status: 400, headers: H });
           }
           await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`cloneproxy-config:${d.master_bot_rid}`]);
-          const existing = await client.query("SELECT rid FROM t_telegram_clone_proxy_config WHERE master_bot_rid=$1 FOR UPDATE", [d.master_bot_rid]);
+          const existing = await client.query("SELECT rid,is_enable FROM t_telegram_clone_proxy_config WHERE master_bot_rid=$1 FOR UPDATE", [d.master_bot_rid]);
           if (existing.rowCount) {
             await client.query(
               "UPDATE t_telegram_clone_proxy_config SET is_enable=$2,charge_enable=$3,merchant_limit=$4,open_price=$5,default_revenue_ratio=$6,update_time=now() WHERE rid=$1",
@@ -213,6 +213,10 @@ function createCloneProxyApi(services) {
               "INSERT INTO t_telegram_clone_proxy_config(master_bot_rid,is_enable,charge_enable,merchant_limit,open_price,default_revenue_ratio,create_time,update_time) VALUES($1,$2,$3,$4,$5,$6,now(),now())",
               [d.master_bot_rid, d.is_enable ? 1 : 0, d.charge_enable ? 1 : 0, d.merchant_limit, d.open_price, d.default_revenue_ratio]
             );
+          }
+          if (!existing.rowCount || Number(existing.rows[0].is_enable) !== (d.is_enable ? 1 : 0)) {
+            await client.query(`INSERT INTO t_platform_plugin_config_refresh(bot_rid,status,attempts,next_attempt_at,updated_at)
+            VALUES($1,'pending',0,now(),now()) ON CONFLICT(bot_rid) DO UPDATE SET status='pending',next_attempt_at=now(),last_error_code=NULL,updated_at=now()`, [d.master_bot_rid]);
           }
           message = "\u57FA\u7840\u8BBE\u7F6E\u5DF2\u4FDD\u5B58";
         } else if (actionValue === "merchant_update") {

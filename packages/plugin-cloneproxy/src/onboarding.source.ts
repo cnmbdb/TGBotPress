@@ -11,7 +11,7 @@ export const telegramCloneProxyClaimPredicate = [
   "((u.update_body ? 'message' AND u.update_body #>> '{message,chat,type}'='private'",
   "AND COALESCE(u.update_body #>> '{message,from,is_bot}','false')<>'true'",
   "AND u.update_body #>> '{message,from,id}'=u.update_body #>> '{message,chat,id}'",
-  "AND regexp_replace(trim(COALESCE(u.update_body #>> '{message,text}','')), '[[:space:]🤖]', '', 'g') IN ('克隆/代理','克隆/代理机器人','克隆代理机器人')",
+  "AND (regexp_replace(trim(COALESCE(u.update_body #>> '{message,text}','')), '[[:space:]🤖]', '', 'g') IN ('克隆/代理','克隆/代理机器人','克隆代理机器人') OR lower(trim(COALESCE(u.update_body #>> '{message,text}',''))) ~ '^/cloneproxy(@[a-z0-9_]+)?$')",
   'AND EXISTS (SELECT 1 FROM t_telegram_clone_proxy_config c WHERE c.master_bot_rid=u.bot_rid))',
   "OR (u.update_body ? 'callback_query' AND u.update_body #>> '{callback_query,message,chat,type}'='private'",
   "AND u.update_body #>> '{callback_query,message,chat,id}'=u.update_body #>> '{callback_query,from,id}'",
@@ -23,7 +23,10 @@ export const telegramCloneProxyClaimPredicate = [
 const privateId = (v: unknown) => /^\d{1,20}$/u.test(String(v ?? '')) ? String(v) : ''
 const escapeHtml = (v: unknown) => String(v ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const formatAmount = (v: unknown) => Number.isFinite(Number(v)) ? Number(v).toFixed(6).replace(/\.?0+$/u, '') : '0'
-const entryText = (v: unknown) => ['克隆/代理', '克隆/代理机器人', '克隆代理机器人'].includes(String(v ?? '').replace(/[\s🤖]/gu, ''))
+const entryText = (v: unknown) => {
+  const text = String(v ?? '').trim()
+  return ['克隆/代理', '克隆/代理机器人', '克隆代理机器人'].includes(text.replace(/[\s🤖]/gu, '')) || /^\/cloneproxy(?:@[a-z0-9_]+)?$/iu.test(text)
+}
 
 async function configFor(pool: Pick<Pool, 'query'>, botRid: number) {
   const result = await pool.query<Config>(
@@ -242,7 +245,7 @@ export async function handleTelegramCloneProxyUpdate(options: { pool: Database; 
     else {
       await send(options.fetcher, config, chatId, '操作已失效，请重新点击「克隆/代理机器人」。')
     }
-  } else if (Number(config.is_enable) !== 1) await send(options.fetcher, config, chatId, '克隆/代理机器人功能目前已关闭，请联系管理员。')
+  } else if (Number(config.is_enable) !== 1) await send(options.fetcher, config, chatId, '克隆/代理机器人功能目前已关闭，请联系管理员。', { remove_keyboard: true })
   else await offer(options.fetcher, config, chatId)
   return true
 }

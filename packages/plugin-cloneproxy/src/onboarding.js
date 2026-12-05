@@ -4,7 +4,7 @@ const telegramCloneProxyClaimPredicate = [
   "((u.update_body ? 'message' AND u.update_body #>> '{message,chat,type}'='private'",
   "AND COALESCE(u.update_body #>> '{message,from,is_bot}','false')<>'true'",
   "AND u.update_body #>> '{message,from,id}'=u.update_body #>> '{message,chat,id}'",
-  "AND regexp_replace(trim(COALESCE(u.update_body #>> '{message,text}','')), '[[:space:]\u{1F916}]', '', 'g') IN ('\u514B\u9686/\u4EE3\u7406','\u514B\u9686/\u4EE3\u7406\u673A\u5668\u4EBA','\u514B\u9686\u4EE3\u7406\u673A\u5668\u4EBA')",
+  "AND (regexp_replace(trim(COALESCE(u.update_body #>> '{message,text}','')), '[[:space:]\u{1F916}]', '', 'g') IN ('\u514B\u9686/\u4EE3\u7406','\u514B\u9686/\u4EE3\u7406\u673A\u5668\u4EBA','\u514B\u9686\u4EE3\u7406\u673A\u5668\u4EBA') OR lower(trim(COALESCE(u.update_body #>> '{message,text}',''))) ~ '^/cloneproxy(@[a-z0-9_]+)?$')",
   "AND EXISTS (SELECT 1 FROM t_telegram_clone_proxy_config c WHERE c.master_bot_rid=u.bot_rid))",
   "OR (u.update_body ? 'callback_query' AND u.update_body #>> '{callback_query,message,chat,type}'='private'",
   "AND u.update_body #>> '{callback_query,message,chat,id}'=u.update_body #>> '{callback_query,from,id}'",
@@ -15,7 +15,10 @@ const telegramCloneProxyClaimPredicate = [
 const privateId = (v) => /^\d{1,20}$/u.test(String(v ?? "")) ? String(v) : "";
 const escapeHtml = (v) => String(v ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const formatAmount = (v) => Number.isFinite(Number(v)) ? Number(v).toFixed(6).replace(/\.?0+$/u, "") : "0";
-const entryText = (v) => ["\u514B\u9686/\u4EE3\u7406", "\u514B\u9686/\u4EE3\u7406\u673A\u5668\u4EBA", "\u514B\u9686\u4EE3\u7406\u673A\u5668\u4EBA"].includes(String(v ?? "").replace(/[\s🤖]/gu, ""));
+const entryText = (v) => {
+  const text = String(v ?? "").trim();
+  return ["\u514B\u9686/\u4EE3\u7406", "\u514B\u9686/\u4EE3\u7406\u673A\u5668\u4EBA", "\u514B\u9686\u4EE3\u7406\u673A\u5668\u4EBA"].includes(text.replace(/[\s🤖]/gu, "")) || /^\/cloneproxy(?:@[a-z0-9_]+)?$/iu.test(text);
+};
 async function configFor(pool, botRid) {
   const result = await pool.query(
     "SELECT c.is_enable,c.charge_enable,c.open_price::text,c.default_revenue_ratio::text,c.merchant_limit,b.bot_token,b.recharge_wallet_addr FROM t_telegram_clone_proxy_config c JOIN t_telegram_bot b ON b.rid=c.master_bot_rid WHERE c.master_bot_rid=$1 LIMIT 1",
@@ -255,7 +258,7 @@ async function handleTelegramCloneProxyUpdate(options) {
     else {
       await send(options.fetcher, config, chatId, "\u64CD\u4F5C\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u70B9\u51FB\u300C\u514B\u9686/\u4EE3\u7406\u673A\u5668\u4EBA\u300D\u3002");
     }
-  } else if (Number(config.is_enable) !== 1) await send(options.fetcher, config, chatId, "\u514B\u9686/\u4EE3\u7406\u673A\u5668\u4EBA\u529F\u80FD\u76EE\u524D\u5DF2\u5173\u95ED\uFF0C\u8BF7\u8054\u7CFB\u7BA1\u7406\u5458\u3002");
+  } else if (Number(config.is_enable) !== 1) await send(options.fetcher, config, chatId, "\u514B\u9686/\u4EE3\u7406\u673A\u5668\u4EBA\u529F\u80FD\u76EE\u524D\u5DF2\u5173\u95ED\uFF0C\u8BF7\u8054\u7CFB\u7BA1\u7406\u5458\u3002", { remove_keyboard: true });
   else await offer(options.fetcher, config, chatId);
   return true;
 }

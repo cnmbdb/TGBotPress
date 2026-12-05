@@ -1,6 +1,6 @@
 export const manifest = {
   id: 'cloneproxy',
-  version: '0.1.3',
+  version: '0.1.5',
   hostRange: '>=1.0.0 <2.0.0',
   sdkVersion: '0.1.0',
   name: '克隆/代理',
