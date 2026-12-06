@@ -99,6 +99,13 @@ export function energyPlatformApi(request: Request) {
     if (!canAccess(user)) return Response.json({ message: '没有访问权限' }, { status: 403, headers })
     const url = new URL(request.url)
     if (request.method === 'GET') {
+      if (url.searchParams.get('action') === 'pool-prices') {
+        const rids = z.array(id).max(100).parse((url.searchParams.get('rids') || '').split(',').filter(Boolean))
+        if (!rids.length) return Response.json({ message: '请选择能量平台' }, { status: 400, headers })
+        const result = await db.query('SELECT rid,platform_name,platform_uid,platform_apikey,comments FROM t_energy_platform WHERE rid=ANY($1::bigint[])', [rids])
+        const prices = Object.fromEntries(await Promise.all(result.rows.map(async row => [Number(row.rid), Number(row.platform_name) === 7 ? (await loadNlApiPoolCosts(row.platform_uid, row.platform_apikey, row.comments)) || emptyPoolCostPrices : null] as const)))
+        return Response.json({ prices }, { headers })
+      }
       if (url.searchParams.get('action') === 'options') {
         const bots = await db.query('SELECT rid,bot_firstname,bot_username FROM t_telegram_bot ORDER BY rid DESC')
         return Response.json({ bots: bots.rows, platformNames, groups }, { headers })
@@ -125,12 +132,8 @@ export function energyPlatformApi(request: Request) {
       const search = `%${input.search.replace(/[!%_]/g, c => `!${c}`)}%`
       const where = `($1='%%' OR COALESCE(p.platform_uid,'') ILIKE $1 ESCAPE '!')`
       const total = await db.query(`SELECT count(*)::int AS total FROM t_energy_platform p WHERE ${where}`, [search])
-      const result = await db.query(`SELECT p.rid,p.poll_group,p.platform_name,p.status,p.platform_uid,p.permission_id,p.platform_balance::text AS platform_balance,p.alert_platform_balance::text AS alert_platform_balance,(NULLIF(BTRIM(p.platform_apikey),'') IS NOT NULL) AS api_key_configured,p.platform_apikey AS platform_secret,p.tg_notice_obj,p.tg_notice_bot_rid,b.bot_firstname,b.bot_username,p.seq_sn,to_char(p.last_alert_time,'YYYY-MM-DD HH24:MI:SS') AS last_alert_time,p.comments,to_char(p.create_time,'YYYY-MM-DD HH24:MI:SS') AS create_time,to_char(p.update_time,'YYYY-MM-DD HH24:MI:SS') AS update_time FROM t_energy_platform p LEFT JOIN t_telegram_bot b ON b.rid=p.tg_notice_bot_rid WHERE ${where} ORDER BY p.rid DESC LIMIT $2 OFFSET $3`, [search, input.pageSize, (input.page - 1) * input.pageSize])
-      const rows = await Promise.all(result.rows.map(async row => {
-        const { platform_secret: encryptedKey, ...publicRow } = row
-        const pool_cost_prices = Number(row.platform_name) === 7 ? (await loadNlApiPoolCosts(row.platform_uid, encryptedKey, row.comments)) || emptyPoolCostPrices : null
-        return { ...publicRow, pool_cost_prices, platform_name_label: platformNames[Number(row.platform_name)] || `未知平台(${row.platform_name})`, poll_group_label: `${row.poll_group} 组`, enabled: Number(row.status) === 0 }
-      }))
+      const result = await db.query(`SELECT p.rid,p.poll_group,p.platform_name,p.status,p.platform_uid,p.permission_id,p.platform_balance::text AS platform_balance,p.alert_platform_balance::text AS alert_platform_balance,(NULLIF(BTRIM(p.platform_apikey),'') IS NOT NULL) AS api_key_configured,p.tg_notice_obj,p.tg_notice_bot_rid,b.bot_firstname,b.bot_username,p.seq_sn,to_char(p.last_alert_time,'YYYY-MM-DD HH24:MI:SS') AS last_alert_time,p.comments,to_char(p.create_time,'YYYY-MM-DD HH24:MI:SS') AS create_time,to_char(p.update_time,'YYYY-MM-DD HH24:MI:SS') AS update_time FROM t_energy_platform p LEFT JOIN t_telegram_bot b ON b.rid=p.tg_notice_bot_rid WHERE ${where} ORDER BY p.rid DESC LIMIT $2 OFFSET $3`, [search, input.pageSize, (input.page - 1) * input.pageSize])
+      const rows = result.rows.map(row => ({ ...row, platform_name_label: platformNames[Number(row.platform_name)] || `未知平台(${row.platform_name})`, poll_group_label: `${row.poll_group} 组`, enabled: Number(row.status) === 0 }))
       return Response.json({ rows, total: total.rows[0].total, page: input.page, pageSize: input.pageSize, canAdd: permitted(user, '添加能量平台', 'add'), canEdit: permitted(user, '修改能量平台', 'update'), canManageKey: permitted(user, '修改apikey', 'updateapikey'), canDelete: permitted(user, '删除能量平台', 'delete'), canChangeStatus: permitted(user, '修改能量平台', 'change_status'), canRecharge: permitted(user, '修改能量平台', 'nlapi_recharge') }, { headers })
     }
     if (request.method !== 'POST') return Response.json({ message: '请求方法不支持' }, { status: 405, headers })
