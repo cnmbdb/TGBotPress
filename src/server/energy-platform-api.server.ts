@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isIP } from 'node:net'
 import { can, identity, run, type Identity } from './api.server'
 import { db } from './db.server'
 import { BotServiceError } from './bot-service.server'
@@ -12,6 +13,9 @@ const groups = ['A', 'B', 'C', 'D', 'E', 'F', 'G'] as const
 const platformNames: Record<number, string> = { 1: 'Neee.cc', 2: 'RentEnergysBot', 3: '自己质押代理', 4: 'trongas.io（已关闭）', 5: '机器人开发代理（已关闭）', 6: 'Sohu 搜狐', 7: 'NL-API' }
 const canAccess = (user: Identity) => can(user, '能量管理', `${base}.index`) && can(user, '能量平台', `${base}.index`)
 const permitted = (user: Identity, permission: string, action: string) => can(user, permission, `${base}.${action}`)
+type PoolCostPrices = { cost1HourTrx: string | null; cost1DayTrx: string | null; cost3DayTrx: string | null; cost30DayTrx: string | null; costBishuTrx: string | null }
+const emptyPoolCostPrices: PoolCostPrices = { cost1HourTrx: null, cost1DayTrx: null, cost3DayTrx: null, cost30DayTrx: null, costBishuTrx: null }
+const poolCostPriceCache = new Map<string, { expiresAt: number; value: Promise<PoolCostPrices | null> }>()
 function badOrigin(request: Request) {
   const expected = process.env.PLATFORM_ORIGIN ? new URL(process.env.PLATFORM_ORIGIN).origin : ''
   if (!expected || request.headers.get('origin') !== expected) return Response.json({ message: '请求来源无效' }, { status: 403, headers })
@@ -29,6 +33,59 @@ async function readResponse(response: Response) {
   if (!response.ok) throw new BotServiceError(502, String(value.error || 'NL-API 暂时不可用'))
   return value
 }
+function nlApiPricingBase(comments: unknown) {
+  const override = String(comments ?? '').match(/nl_api_url=([^\s]+)/i)?.[1]
+  const raw = process.env.NL_API_BASE_URL?.trim() || override || NL_API_DEFAULT_BASE_URL
+  try {
+    const url = new URL(raw)
+    const hostname = url.hostname.toLowerCase()
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
+      hostname === 'localhost' || hostname.endsWith('.localhost') || isIP(hostname.replace(/^\[|\]$/g, '')) !== 0 ||
+      hostname.startsWith('10.') || hostname.startsWith('127.') || hostname.startsWith('169.254.') || hostname.startsWith('192.168.') ||
+      /^172\.(1[6-9]|2[0-9]|3[01])\./.test(hostname)) return null
+    url.pathname = url.pathname.replace(/\/$/, '')
+    return url
+  } catch { return null }
+}
+function pricingValue(value: unknown) {
+  if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '') return null
+  const number = Number(value)
+  return Number.isFinite(number) && number >= 0 ? String(value) : null
+}
+async function loadNlApiPoolCosts(username: string | null, encryptedKey: string | null, comments: unknown): Promise<PoolCostPrices | null> {
+  if (!username || !encryptedKey) return null
+  const baseUrl = nlApiPricingBase(comments)
+  if (!baseUrl) return null
+  const cacheKey = baseUrl.toString()
+  const existing = poolCostPriceCache.get(cacheKey)
+  if (existing && existing.expiresAt > Date.now()) return existing.value
+  const request = (async () => {
+    try {
+      const target = new URL(baseUrl)
+      target.pathname = `${target.pathname.replace(/\/$/, '')}${NL_API_ENDPOINTS.accountInfo}`
+      target.searchParams.set('username', username)
+      target.searchParams.set('password', decryptPlatformSecret(encryptedKey))
+      const response = await fetch(target, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8_000), redirect: 'error', cache: 'no-store' })
+      if (!response.ok) return null
+      const payload = await response.json().catch(() => null) as any
+      const pricing = payload?.pricing
+      if (!pricing || typeof pricing !== 'object' || Array.isArray(pricing)) return null
+      return {
+        cost1HourTrx: pricingValue(pricing.cost_1hour_trx),
+        cost1DayTrx: pricingValue(pricing.cost_1day_trx),
+        cost3DayTrx: pricingValue(pricing.cost_3day_trx),
+        cost30DayTrx: pricingValue(pricing.cost_30day_trx),
+        costBishuTrx: pricingValue(pricing.cost_bishu_trx),
+      }
+    } catch { return null }
+  })()
+  poolCostPriceCache.set(cacheKey, { expiresAt: Date.now() + 15_000, value: request })
+  if (poolCostPriceCache.size > 64) {
+    for (const [key, entry] of poolCostPriceCache) if (entry.expiresAt <= Date.now()) poolCostPriceCache.delete(key)
+    while (poolCostPriceCache.size > 64) poolCostPriceCache.delete(poolCostPriceCache.keys().next().value!)
+  }
+  return request
+}
 const fields = {
   poll_group: z.enum(groups), platform_name: z.coerce.number().int().refine(value => value >= 1 && value <= 7),
   platform_uid: z.string().trim().max(100).default(''), permission_id: z.coerce.number().int().min(0).max(2_147_483_647).default(0),
@@ -42,6 +99,13 @@ export function energyPlatformApi(request: Request) {
     if (!canAccess(user)) return Response.json({ message: '没有访问权限' }, { status: 403, headers })
     const url = new URL(request.url)
     if (request.method === 'GET') {
+      if (url.searchParams.get('action') === 'pool-prices') {
+        const rids = z.array(id).max(100).parse((url.searchParams.get('rids') || '').split(',').filter(Boolean))
+        if (!rids.length) return Response.json({ message: '请选择能量平台' }, { status: 400, headers })
+        const result = await db.query('SELECT rid,platform_name,platform_uid,platform_apikey,comments FROM t_energy_platform WHERE rid=ANY($1::bigint[])', [rids])
+        const prices = Object.fromEntries(await Promise.all(result.rows.map(async row => [Number(row.rid), Number(row.platform_name) === 7 ? (await loadNlApiPoolCosts(row.platform_uid, row.platform_apikey, row.comments)) || emptyPoolCostPrices : null] as const)))
+        return Response.json({ prices }, { headers })
+      }
       if (url.searchParams.get('action') === 'options') {
         const bots = await db.query('SELECT rid,bot_firstname,bot_username FROM t_telegram_bot ORDER BY rid DESC')
         return Response.json({ bots: bots.rows, platformNames, groups }, { headers })
@@ -69,7 +133,8 @@ export function energyPlatformApi(request: Request) {
       const where = `($1='%%' OR COALESCE(p.platform_uid,'') ILIKE $1 ESCAPE '!')`
       const total = await db.query(`SELECT count(*)::int AS total FROM t_energy_platform p WHERE ${where}`, [search])
       const result = await db.query(`SELECT p.rid,p.poll_group,p.platform_name,p.status,p.platform_uid,p.permission_id,p.platform_balance::text AS platform_balance,p.alert_platform_balance::text AS alert_platform_balance,(NULLIF(BTRIM(p.platform_apikey),'') IS NOT NULL) AS api_key_configured,p.tg_notice_obj,p.tg_notice_bot_rid,b.bot_firstname,b.bot_username,p.seq_sn,to_char(p.last_alert_time,'YYYY-MM-DD HH24:MI:SS') AS last_alert_time,p.comments,to_char(p.create_time,'YYYY-MM-DD HH24:MI:SS') AS create_time,to_char(p.update_time,'YYYY-MM-DD HH24:MI:SS') AS update_time FROM t_energy_platform p LEFT JOIN t_telegram_bot b ON b.rid=p.tg_notice_bot_rid WHERE ${where} ORDER BY p.rid DESC LIMIT $2 OFFSET $3`, [search, input.pageSize, (input.page - 1) * input.pageSize])
-      return Response.json({ rows: result.rows.map(row => ({ ...row, platform_name_label: platformNames[Number(row.platform_name)] || `未知平台(${row.platform_name})`, poll_group_label: `${row.poll_group} 组`, enabled: Number(row.status) === 0 })), total: total.rows[0].total, page: input.page, pageSize: input.pageSize, canAdd: permitted(user, '添加能量平台', 'add'), canEdit: permitted(user, '修改能量平台', 'update'), canManageKey: permitted(user, '修改apikey', 'updateapikey'), canDelete: permitted(user, '删除能量平台', 'delete'), canChangeStatus: permitted(user, '修改能量平台', 'change_status'), canRecharge: permitted(user, '修改能量平台', 'nlapi_recharge') }, { headers })
+      const rows = result.rows.map(row => ({ ...row, platform_name_label: platformNames[Number(row.platform_name)] || `未知平台(${row.platform_name})`, poll_group_label: `${row.poll_group} 组`, enabled: Number(row.status) === 0 }))
+      return Response.json({ rows, total: total.rows[0].total, page: input.page, pageSize: input.pageSize, canAdd: permitted(user, '添加能量平台', 'add'), canEdit: permitted(user, '修改能量平台', 'update'), canManageKey: permitted(user, '修改apikey', 'updateapikey'), canDelete: permitted(user, '删除能量平台', 'delete'), canChangeStatus: permitted(user, '修改能量平台', 'change_status'), canRecharge: permitted(user, '修改能量平台', 'nlapi_recharge') }, { headers })
     }
     if (request.method !== 'POST') return Response.json({ message: '请求方法不支持' }, { status: 405, headers })
     const originFailure = badOrigin(request); if (originFailure) return originFailure
