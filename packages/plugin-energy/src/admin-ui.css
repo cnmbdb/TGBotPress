@@ -1,4 +1,4 @@
-/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+/*! tailwindcss v4.3.3 | MIT License | https://tailwindcss.com */
 @layer properties;
 :root, :host {
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New',
@@ -17,6 +17,11 @@
   --color-emerald-500: oklch(69.6% 0.17 162.48);
   --color-emerald-600: oklch(59.6% 0.145 163.225);
   --color-emerald-700: oklch(50.8% 0.118 165.612);
+  --color-blue-300: oklch(80.9% 0.105 251.813);
+  --color-blue-500: oklch(62.3% 0.214 259.815);
+  --color-blue-600: oklch(54.6% 0.245 262.881);
+  --color-blue-700: oklch(48.8% 0.243 264.376);
+  --color-white: #fff;
   --spacing: 0.25rem;
   --container-sm: 24rem;
   --container-md: 28rem;
@@ -178,6 +183,9 @@
 .w-52 {
   width: calc(var(--spacing) * 52);
 }
+.w-\[324px\] {
+  width: 324px;
+}
 .w-full {
   width: 100%;
 }
@@ -201,6 +209,9 @@
 }
 .max-w-56 {
   max-width: calc(var(--spacing) * 56);
+}
+.max-w-\[324px\] {
+  max-width: 324px;
 }
 .max-w-lg {
   max-width: var(--container-lg);
@@ -240,9 +251,6 @@
 }
 .min-w-\[1180px\] {
   min-width: 1180px;
-}
-.min-w-\[1260px\] {
-  min-width: 1260px;
 }
 .min-w-\[1450px\] {
   min-width: 1450px;
@@ -399,6 +407,12 @@
 .border-amber-300 {
   border-color: var(--color-amber-300);
 }
+.border-blue-500\/60 {
+  border-color: color-mix(in srgb, oklch(62.3% 0.214 259.815) 60%, transparent);
+  @supports (color: color-mix(in lab, red, red)) {
+    border-color: color-mix(in oklab, var(--color-blue-500) 60%, transparent);
+  }
+}
 .border-destructive\/30 {
   border-color: var(--destructive);
   @supports (color: color-mix(in lab, red, red)) {
@@ -413,6 +427,9 @@
 }
 .bg-amber-50 {
   background-color: var(--color-amber-50);
+}
+.bg-blue-600 {
+  background-color: var(--color-blue-600);
 }
 .bg-card {
   background-color: var(--card);
@@ -464,6 +481,9 @@
 }
 .p-6 {
   padding: calc(var(--spacing) * 6);
+}
+.px-1\.5 {
+  padding-inline: calc(var(--spacing) * 1.5);
 }
 .px-2 {
   padding-inline: calc(var(--spacing) * 2);
@@ -525,6 +545,10 @@
 .text-\[11px\] {
   font-size: 11px;
 }
+.leading-5 {
+  --tw-leading: calc(var(--spacing) * 5);
+  line-height: calc(var(--spacing) * 5);
+}
 .font-medium {
   --tw-font-weight: var(--font-weight-medium);
   font-weight: var(--font-weight-medium);
@@ -555,6 +579,9 @@
 .text-amber-900 {
   color: var(--color-amber-900);
 }
+.text-blue-700 {
+  color: var(--color-blue-700);
+}
 .text-destructive {
   color: var(--destructive);
 }
@@ -569,6 +596,9 @@
 }
 .text-red-700 {
   color: var(--color-red-700);
+}
+.text-white {
+  color: var(--color-white);
 }
 .underline {
   text-decoration-line: underline;
@@ -625,6 +655,9 @@
     grid-template-columns: repeat(7, minmax(0, 1fr));
   }
 }
+.dark\:text-blue-300:is(.dark *) {
+  color: var(--color-blue-300);
+}
 @property --tw-space-y-reverse {
   syntax: "*";
   inherits: false;
@@ -639,6 +672,10 @@
   syntax: "*";
   inherits: false;
   initial-value: solid;
+}
+@property --tw-leading {
+  syntax: "*";
+  inherits: false;
 }
 @property --tw-font-weight {
   syntax: "*";
@@ -720,11 +757,12 @@
   }
 }
 @layer properties {
-  @supports ((-webkit-hyphens: none) and (not (margin-trim: block))) or ((-moz-orient: inline) and (not (color:rgb(from red r g b)))) {
+  @supports ((-webkit-hyphens: none) and (not (margin-trim: inline))) or ((-moz-orient: inline) and (not (color:rgb(from red r g b)))) {
     *, ::before, ::after, ::backdrop {
       --tw-space-y-reverse: 0;
       --tw-divide-y-reverse: 0;
       --tw-border-style: solid;
+      --tw-leading: initial;
       --tw-font-weight: initial;
       --tw-shadow: 0 0 #0000;
       --tw-shadow-color: initial;
