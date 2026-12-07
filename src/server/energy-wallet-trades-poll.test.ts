@@ -23,7 +23,7 @@ test('energy wallet start keeps the later per-coin trade timestamp and wallet ac
   assert.equal(energyWalletStartTimestamp('0', '2026-10-29 08:00:00'), String(Date.parse('2026-10-29T08:00:00+08:00') - 10))
 })
 
-test('energy wallet polls all three legacy feeds and inserts exact, idempotent TRX and USDT trades', async () => {
+test('energy wallet polls TronScan and both TronGrid feeds and inserts exact, idempotent TRX and USDT trades', async () => {
   const rows: Array<{ hash: string; coin: string; amount: string; from: string; to: string }> = []
   const queries: string[] = [], urls: URL[] = []
   const stored = new Set<string>()
@@ -50,12 +50,14 @@ test('energy wallet polls all three legacy feeds and inserts exact, idempotent T
     assert.equal(init?.redirect, 'error')
     assert.ok(init?.signal)
     if (url.hostname === 'apilist.tronscanapi.com') {
-      assert.equal(url.pathname, '/api/new/transfer')
-      assert.equal(url.searchParams.get('toAddress'), wallet)
-      assert.equal(url.searchParams.get('tokens'), '_')
-      return response({ total: 1, data: [{
-        transactionHash: hash('a'), transferFromAddress: wallet, timestamp: 1_798_000_000_000,
-        amount: '2500000', contractRet: 'SUCCESS', tokenInfo: { tokenId: '_', tokenAbbr: 'trx' },
+      assert.equal(url.pathname, '/api/transfer/trx')
+      assert.equal(url.searchParams.get('address'), wallet)
+      assert.equal(url.searchParams.get('direction'), '2')
+      assert.equal(new Headers(init?.headers).get('TRON-PRO-API-KEY'), 'scan-key')
+      return response({ code: 200, page_size: 1, data: [{
+        hash: hash('a'), from: wallet, to: wallet, block_timestamp: 1_798_000_000_000,
+        amount: '2500000', contract_ret: 'SUCCESS', contract_type: 'TransferContract',
+        symbol: 'trx', decimals: 6, confirmed: 1, revert: 0, cheatStatus: false,
       }] })
     }
     if (url.pathname.endsWith('/transactions/trc20')) {
