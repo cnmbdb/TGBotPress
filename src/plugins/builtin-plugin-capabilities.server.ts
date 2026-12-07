@@ -18,24 +18,25 @@ type LifecycleHooks = {
 
 const require = createRequire(import.meta.url)
 const capabilityCache = new Map<string, Promise<Record<string, unknown> | null>>()
+export type BuiltinPluginCapabilityFile = `${string}.js`
 
-/** Optional built-in plugin capabilities resolve through node_modules so the
- * existing active-package symlink can hot-reload their implementation. */
-export function loadBuiltinPluginCapability(pluginId: string, capability: 'lifecycle-hooks.js'): Promise<Record<string, unknown> | null> {
+/** Built-in plugin capabilities resolve through node_modules so the active npm
+ * package version can supply feature code without embedding it in the host. */
+export function loadBuiltinPluginCapability(pluginId: string, capability: BuiltinPluginCapabilityFile): Promise<Record<string, unknown> | null> {
   if (!pluginCatalog.some(plugin => plugin.id === pluginId)) return Promise.resolve(null)
-  const cacheKey = `${pluginId}:${capability}`
+  if (!/^[a-z0-9][a-z0-9-]*\.js$/u.test(capability)) return Promise.resolve(null)
+  let entry: string
+  try {
+    entry = require.resolve(`@tgbotpress/plugin-${pluginId}/${capability}`)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code
+    if (code === 'MODULE_NOT_FOUND' || code === 'ERR_MODULE_NOT_FOUND' || code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') return Promise.resolve(null)
+    return Promise.reject(error)
+  }
+  const cacheKey = `${pluginId}:${capability}:${entry}`
   const cached = capabilityCache.get(cacheKey)
   if (cached) return cached
-  const loading = (async () => {
-    try {
-      const entry = require.resolve(`@tgbotpress/plugin-${pluginId}/${capability}`)
-      return await import(pathToFileURL(entry).href) as Record<string, unknown>
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException)?.code
-      if (code === 'MODULE_NOT_FOUND' || code === 'ERR_MODULE_NOT_FOUND' || code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') return null
-      throw error
-    }
-  })()
+  const loading = import(pathToFileURL(entry).href) as Promise<Record<string, unknown>>
   capabilityCache.set(cacheKey, loading)
   return loading
 }

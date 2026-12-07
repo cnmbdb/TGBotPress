@@ -1,10 +1,10 @@
 import { z } from 'zod'
-import { isIP } from 'node:net'
 import { can, identity, run, type Identity } from './api.server'
 import { db } from './db.server'
 import { BotServiceError } from './bot-service.server'
 import { decryptPlatformSecret, encryptPlatformSecret } from './platform-secrets.server'
 import { createNlApiRechargeRequest, NL_API_DEFAULT_BASE_URL, NL_API_ENDPOINTS } from '@tgbotpress/plugin-energy/nl-api'
+import { loadBuiltinPluginCapability } from '../plugins/builtin-plugin-capabilities.server'
 
 const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }
 const base = 'admin.energy.platform'
@@ -15,7 +15,9 @@ const canAccess = (user: Identity) => can(user, '能量管理', `${base}.index`)
 const permitted = (user: Identity, permission: string, action: string) => can(user, permission, `${base}.${action}`)
 type PoolCostPrices = { cost1HourTrx: string | null; cost1DayTrx: string | null; cost3DayTrx: string | null; cost30DayTrx: string | null; costBishuTrx: string | null }
 const emptyPoolCostPrices: PoolCostPrices = { cost1HourTrx: null, cost1DayTrx: null, cost3DayTrx: null, cost30DayTrx: null, costBishuTrx: null }
-const poolCostPriceCache = new Map<string, { expiresAt: number; value: Promise<PoolCostPrices | null> }>()
+type EnergyPoolPricesCapability = {
+  loadDownstreamPoolPrices?: (input: { username: string; password: string; comments: unknown }) => Promise<PoolCostPrices | null>
+}
 function badOrigin(request: Request) {
   const expected = process.env.PLATFORM_ORIGIN ? new URL(process.env.PLATFORM_ORIGIN).origin : ''
   if (!expected || request.headers.get('origin') !== expected) return Response.json({ message: '请求来源无效' }, { status: 403, headers })
@@ -33,61 +35,13 @@ async function readResponse(response: Response) {
   if (!response.ok) throw new BotServiceError(502, String(value.error || 'NL-API 暂时不可用'))
   return value
 }
-function nlApiPricingBase(comments: unknown) {
-  const override = String(comments ?? '').match(/nl_api_url=([^\s]+)/i)?.[1]
-  const raw = process.env.NL_API_BASE_URL?.trim() || override || NL_API_DEFAULT_BASE_URL
-  try {
-    const url = new URL(raw)
-    const hostname = url.hostname.toLowerCase()
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
-      hostname === 'localhost' || hostname.endsWith('.localhost') || isIP(hostname.replace(/^\[|\]$/g, '')) !== 0 ||
-      hostname.startsWith('10.') || hostname.startsWith('127.') || hostname.startsWith('169.254.') || hostname.startsWith('192.168.') ||
-      /^172\.(1[6-9]|2[0-9]|3[01])\./.test(hostname)) return null
-    url.pathname = url.pathname.replace(/\/$/, '')
-    return url
-  } catch { return null }
-}
-function pricingValue(value: unknown) {
-  if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '') return null
-  const number = Number(value)
-  return Number.isFinite(number) && number >= 0 ? String(value) : null
-}
 async function loadNlApiPoolCosts(username: string | null, encryptedKey: string | null, comments: unknown): Promise<PoolCostPrices | null> {
   if (!username || !encryptedKey) return null
-  const baseUrl = nlApiPricingBase(comments)
-  if (!baseUrl) return null
-  const cacheKey = `${baseUrl.toString()}|EP001`
-  const existing = poolCostPriceCache.get(cacheKey)
-  if (existing && existing.expiresAt > Date.now()) return existing.value
-  const request = (async () => {
-    try {
-      const target = new URL(baseUrl)
-      target.pathname = `${target.pathname.replace(/\/$/, '')}/v1/get_downstream_pricing`
-      const response = await fetch(target, {
-        method: 'POST',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password: decryptPlatformSecret(encryptedKey) }),
-        signal: AbortSignal.timeout(8_000), redirect: 'error', cache: 'no-store',
-      })
-      if (!response.ok) return null
-      const payload = await response.json().catch(() => null) as any
-      const pricing = payload?.success === true ? payload.data : null
-      if (!pricing || typeof pricing !== 'object' || Array.isArray(pricing) || pricing.energyPoolId !== 'EP001') return null
-      return {
-        cost1HourTrx: pricingValue(pricing.cost1HourTrx),
-        cost1DayTrx: pricingValue(pricing.cost1DayTrx),
-        cost3DayTrx: pricingValue(pricing.cost3DayTrx),
-        cost30DayTrx: pricingValue(pricing.cost30DayTrx),
-        costBishuTrx: pricingValue(pricing.costBishuTrx),
-      }
-    } catch { return null }
-  })()
-  poolCostPriceCache.set(cacheKey, { expiresAt: Date.now() + 15_000, value: request })
-  if (poolCostPriceCache.size > 64) {
-    for (const [key, entry] of poolCostPriceCache) if (entry.expiresAt <= Date.now()) poolCostPriceCache.delete(key)
-    while (poolCostPriceCache.size > 64) poolCostPriceCache.delete(poolCostPriceCache.keys().next().value!)
-  }
-  return request
+  try {
+    const capability = await loadBuiltinPluginCapability('energy', 'pool-prices.js') as EnergyPoolPricesCapability | null
+    if (typeof capability?.loadDownstreamPoolPrices !== 'function') return null
+    return await capability.loadDownstreamPoolPrices({ username, password: decryptPlatformSecret(encryptedKey), comments })
+  } catch { return null }
 }
 const fields = {
   poll_group: z.enum(groups), platform_name: z.coerce.number().int().refine(value => value >= 1 && value <= 7),
