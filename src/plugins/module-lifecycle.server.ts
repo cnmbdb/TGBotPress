@@ -123,33 +123,26 @@ export async function releaseManagedPluginUpdate(pool:Pick<Pool,'query'>,pluginI
 
 export async function runPluginTaskWithLease<T>(pluginId: string, taskName: string, drainTasks: readonly string[], task: (draining: boolean) => Promise<T>, pool: Db = db) {
   const owner = randomUUID(), client = await pool.connect()
-  let draining: boolean
+  let acquired = false, heartbeat: ReturnType<typeof setInterval> | undefined
   try {
     await client.query('BEGIN')
     await lockLifecycleReader(client, pluginId)
     const state = await client.query<{state:string}>("SELECT state FROM t_platform_plugin_lifecycle WHERE plugin_id=$1", [pluginId])
     if (state.rows[0]?.state === 'uninstalled') { await client.query('COMMIT'); return { skipped: true, reason: 'plugin_uninstalled' } as T }
-    draining = state.rows[0]?.state === 'draining'
+    const draining = state.rows[0]?.state === 'draining'
     if (draining && !drainTasks.includes(taskName)) { await client.query('COMMIT'); return { skipped: true, reason: 'plugin_draining' } as T }
     const lease = await client.query("INSERT INTO t_platform_plugin_execution(plugin_id,task_name,owner,lease_until) VALUES($1,$2,$3,now()+interval '180 seconds') ON CONFLICT(plugin_id,task_name) DO UPDATE SET owner=EXCLUDED.owner,lease_until=EXCLUDED.lease_until WHERE t_platform_plugin_execution.lease_until<=now() RETURNING owner", [pluginId,taskName,owner])
     if (!lease.rowCount) { await client.query('COMMIT'); return { skipped: true, reason: 'plugin_task_already_running' } as T }
+    acquired = true
     await client.query('COMMIT')
-  } catch (error) {
-    await client.query('ROLLBACK').catch(()=>undefined)
-    throw error
-  } finally {
-    // The persisted lease guards the callback; never hold a pool slot while it runs.
-    client.release()
-  }
-
-  let heartbeat: ReturnType<typeof setInterval> | undefined
-  try {
     heartbeat = setInterval(() => { void pool.query("UPDATE t_platform_plugin_execution SET lease_until=now()+interval '180 seconds' WHERE plugin_id=$1 AND task_name=$2 AND owner=$3", [pluginId,taskName,owner]).catch(()=>undefined) }, 60_000)
     heartbeat.unref?.()
     return await task(draining)
-  } finally {
+  } catch (error) { await client.query('ROLLBACK').catch(()=>undefined); throw error }
+  finally {
     if (heartbeat) clearInterval(heartbeat)
-    await pool.query('DELETE FROM t_platform_plugin_execution WHERE plugin_id=$1 AND task_name=$2 AND owner=$3', [pluginId,taskName,owner]).catch(()=>undefined)
+    if (acquired) await pool.query('DELETE FROM t_platform_plugin_execution WHERE plugin_id=$1 AND task_name=$2 AND owner=$3', [pluginId,taskName,owner]).catch(()=>undefined)
+    client.release()
   }
 }
 
