@@ -1,5 +1,6 @@
 import type { Pool, PoolClient, QueryResultRow } from 'pg'
 import { db } from './db.server'
+import { loadBuiltinPluginCapability } from '../plugins/builtin-plugin-capabilities.server'
 
 type Database = Pick<Pool, 'query' | 'connect'>
 type Logger = Pick<Console, 'error' | 'info'>
@@ -7,7 +8,7 @@ type EnergyTrade = {
   rid:number; tx_hash:string; transferfrom_address:string; coin_name:string; amount:string; process_status:number; process_comments:string|null
   tg_notice_status_receive:string; tg_notice_status_send:string; tg_notice_obj_receive:string|null
   tg_notice_obj_send:string|null; bot_token:string|null; receive_wallet:string|null; energy_amount:number|null
-  package_name:string|null; bot_username:string|null; bot_admin_username:string|null
+  package_name:string|null; bot_username:string|null; bot_admin_username:string|null; bot_rid:number|null
 }
 type QuickOrder = {
   rid:number; tg_uid:string|null; wallet_addr:string; energy_amount:number; bot_token:string|null
@@ -104,7 +105,7 @@ async function processIds<T extends QueryResultRow & {rid:number}>(pool:Database
   return {scanned,sent,failed}
 }
 const tradeSelect="SELECT rid FROM t_energy_wallet_trade_list WHERE tg_notice_status_receive='N' OR tg_notice_status_send='N' ORDER BY rid LIMIT 5"
-const tradeLock="SELECT a.rid,a.tx_hash,a.transferfrom_address,a.coin_name,a.amount,a.process_status,a.process_comments,a.tg_notice_status_receive,a.tg_notice_status_send,b.tg_notice_obj_receive,b.tg_notice_obj_send,c.bot_token,b.receive_wallet,d.energy_amount,d.package_name,c.bot_username,c.bot_admin_username FROM t_energy_wallet_trade_list a LEFT JOIN t_energy_platform_bot b ON a.energy_platform_bot_rid=b.rid LEFT JOIN t_telegram_bot c ON b.bot_rid=c.rid LEFT JOIN t_energy_platform_package d ON a.energy_package_rid=d.rid WHERE a.rid=$1 AND (a.tg_notice_status_receive='N' OR a.tg_notice_status_send='N') FOR UPDATE OF a SKIP LOCKED"
+const tradeLock="SELECT a.rid,a.tx_hash,a.transferfrom_address,a.coin_name,a.amount,a.process_status,a.process_comments,a.tg_notice_status_receive,a.tg_notice_status_send,b.tg_notice_obj_receive,b.tg_notice_obj_send,b.bot_rid,c.bot_token,b.receive_wallet,d.energy_amount,d.package_name,c.bot_username,c.bot_admin_username FROM t_energy_wallet_trade_list a LEFT JOIN t_energy_platform_bot b ON a.energy_platform_bot_rid=b.rid LEFT JOIN t_telegram_bot c ON b.bot_rid=c.rid LEFT JOIN t_energy_platform_package d ON a.energy_package_rid=d.rid WHERE a.rid=$1 AND (a.tg_notice_status_receive='N' OR a.tg_notice_status_send='N') FOR UPDATE OF a SKIP LOCKED"
 const quickSelect="SELECT rid FROM t_energy_quick_order WHERE is_notice='Y' ORDER BY rid LIMIT 5"
 const quickLock="SELECT a.rid,a.tg_uid,a.wallet_addr,a.energy_amount,c.bot_token,a.is_notice,a.comments,c.bot_username,c.bot_admin_username,a.bot_rid,b.tg_notice_obj_send FROM t_energy_quick_order a LEFT JOIN t_energy_platform_bot b ON a.bot_rid=b.bot_rid LEFT JOIN t_telegram_bot c ON a.bot_rid=c.rid WHERE a.rid=$1 AND a.is_notice='Y' FOR UPDATE OF a SKIP LOCKED"
 const trusteeSelect="SELECT rid FROM t_energy_ai_trusteeship WHERE is_notice='Y' OR is_notice_admin='Y' ORDER BY rid LIMIT 5"
@@ -118,8 +119,14 @@ async function runEnergyTrades(pool:Database,fetcher:typeof fetch,shouldContinue
       return {sent:0,failed:0}
     }
     const plan=planEnergyTradeNotices(row)
-    const receiveStats=await sendMany(plan.notices.filter(notice=>notice.direction==='receive'),row.bot_token,fetcher,shouldContinue)
-    const sendStats=await sendMany(plan.notices.filter(notice=>notice.direction==='send'),row.bot_token,fetcher,shouldContinue)
+    const capability=await loadBuiltinPluginCapability('energy','notice-delivery.js') as {deliverTradeNotices?: (options: any)=>Promise<{sent:number;failed:number}>}|null
+    const sendDirection=async(direction:'receive'|'send')=>{
+      const notices=plan.notices.filter(notice=>notice.direction===direction)
+      if(typeof capability?.deliverTradeNotices!=='function'||!row.bot_rid) return sendMany(notices,row.bot_token!,fetcher,shouldContinue)
+      return capability.deliverTradeNotices({client,tradeId:row.rid,botRid:row.bot_rid,direction,notices,send:(notice:Notice)=>telegram(notice,row.bot_token!,fetcher),shouldContinue})
+    }
+    const receiveStats=await sendDirection('receive')
+    const sendStats=await sendDirection('send')
     const stats={sent:receiveStats.sent+sendStats.sent,failed:receiveStats.failed+sendStats.failed}
     assertContinuing(shouldContinue)
     const receiveDone=plan.receiveDone&&receiveStats.failed===0,sendDone=plan.sendDone&&sendStats.failed===0

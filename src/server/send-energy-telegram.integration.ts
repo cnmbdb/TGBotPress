@@ -16,7 +16,12 @@ test('energy Telegram worker drains all four legacy queues against isolated Post
     await pool.query(`
       DROP VIEW IF EXISTS energy_platform_package;
       DROP TABLE IF EXISTS t_energy_wallet_trade_list,t_energy_quick_order,t_energy_ai_trusteeship,
-        t_energy_ai_bishu,t_telegram_bot_user,t_energy_platform_package,t_energy_platform_bot,t_telegram_bot CASCADE;
+        t_energy_ai_bishu,t_telegram_bot_user,t_energy_platform_package,t_energy_platform_bot,t_telegram_bot,t_platform_job_outbox CASCADE;
+      CREATE TABLE t_platform_job_outbox(
+        id bigserial primary key, task_name text not null, idempotency_key text not null unique,
+        entity_type text not null, entity_id text not null, bot_rid integer not null, chat_id text not null,
+        message_text text not null, status text not null, sent_at timestamp, updated_at timestamp default now()
+      );
       CREATE TABLE t_telegram_bot(rid integer PRIMARY KEY,bot_token text,bot_admin_username text,bot_username text);
       CREATE TABLE t_energy_platform_bot(
         rid integer PRIMARY KEY,bot_rid integer,tg_notice_obj_receive text,tg_notice_obj_send text,tg_admin_uid text,
@@ -65,6 +70,28 @@ test('energy Telegram worker drains all four legacy queues against isolated Post
       assert.deepEqual(aiFlags.rows[0], { is_notice: 'N', is_notice_admin: 'N' })
       const bishuFlags = await pool.query('SELECT is_notice,is_notice_admin FROM t_energy_ai_bishu WHERE rid=4')
       assert.deepEqual(bishuFlags.rows[0], { is_notice: 'N', is_notice_admin: 'N' })
+      // One target already received the message, the next target fails on multiple passes.
+      await pool.query("UPDATE t_energy_platform_bot SET tg_notice_obj_send='-103,999' WHERE rid=70")
+      await pool.query("UPDATE t_energy_wallet_trade_list SET tg_notice_status_send='N' WHERE rid=1")
+      const retryCalls: string[] = []
+      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { chat_id: string }
+        retryCalls.push(String(body.chat_id))
+        return Response.json({ ok: false }, { status: 400 })
+      }) as typeof fetch
+      await sendEnergyTelegramNotifications({ pool, logger: { info() {}, error() {} } })
+      await sendEnergyTelegramNotifications({ pool, logger: { info() {}, error() {} } })
+      assert.deepEqual(retryCalls, ['999', '999'], 'successful recipient must not receive repeats')
+      const pendingAfterFailure = await pool.query('SELECT tg_notice_status_send FROM t_energy_wallet_trade_list WHERE rid=1')
+      assert.equal(pendingAfterFailure.rows[0].tg_notice_status_send, 'N')
+      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { chat_id: string }
+        retryCalls.push(String(body.chat_id))
+        return Response.json({ ok: true })
+      }) as typeof fetch
+      await sendEnergyTelegramNotifications({ pool, logger: { info() {}, error() {} } })
+      assert.deepEqual(retryCalls, ['999', '999', '999'])
+      assert.equal((await pool.query('SELECT tg_notice_status_send FROM t_energy_wallet_trade_list WHERE rid=1')).rows[0].tg_notice_status_send, 'Y')
     } finally {
       globalThis.fetch = previousFetch
     }

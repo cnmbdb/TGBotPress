@@ -1,0 +1,1 @@
+export declare function deliverTradeNotices(options: { client: { query: (...args: any[]) => Promise<any> }; tradeId: number; botRid: number; direction: 'receive' | 'send'; notices: Array<{ chatId: string }>; send: (notice: any) => Promise<boolean>; shouldContinue?: () => boolean }): Promise<{ sent: number; failed: number }>

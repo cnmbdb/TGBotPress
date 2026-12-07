@@ -1,6 +1,6 @@
 {
   "name": "@tgbotpress/plugin-energy",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "type": "module",
   "publishConfig": {
     "registry": "https://registry.npmjs.org"
@@ -48,6 +48,11 @@
     "./purchase-message": {
       "types": "./src/purchase-message.d.ts",
       "import": "./src/purchase-message.js"
+    },
+    "./notice-delivery.js": {
+      "types": "./src/notice-delivery.d.ts",
+      "import": "./src/notice-delivery.js",
+      "default": "./src/notice-delivery.js"
     }
   },
   "files": [
