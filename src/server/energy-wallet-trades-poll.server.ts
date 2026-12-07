@@ -2,7 +2,16 @@ import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import { db } from './db.server'
 import { decimalUnits } from '@tgbotpress/plugin-energy/units.js'
-import { energyWalletStartTimestamp } from '@tgbotpress/plugin-energy/poll.js'
+import * as energyPoll from '@tgbotpress/plugin-energy/poll.js'
+import {
+  TRONSCAN_TRX_MAX_OFFSET, TRONSCAN_TRX_PAGE_SIZE, parseTronScanTrxPage, tronScanTrxPageUrl,
+  type TronScanTrxTransfer,
+} from '../../packages/plugin-energy/src/tronscan-trx.js'
+
+// Older persisted npm overrides do not export the new adapter yet. Keep a bundled fallback.
+const createTronScanUrl = energyPoll.tronScanTrxPageUrl ?? tronScanTrxPageUrl
+const parseTronScanPage = energyPoll.parseTronScanTrxPage ?? parseTronScanTrxPage
+const { energyWalletStartTimestamp } = energyPoll
 
 type Database = Pick<Pool, 'query'>
 type Logger = Pick<Console, 'error'>
@@ -26,18 +35,6 @@ function decodeTronAddress(hex: unknown): string | null {
   while (number > 0n) { encoded = BASE58[Number(number % 58n)] + encoded; number /= 58n }
   for (const byte of bytes) { if (byte !== 0) break; encoded = '1' + encoded }
   return encoded
-}
-function tronscanTrx(value: unknown) {
-  const row = objectValue(value), token = objectValue(row?.tokenInfo)
-  if (!row || !token || row.contractRet !== 'SUCCESS' || String(token.tokenId) !== '_' ||
-    String(token.tokenAbbr).toLowerCase() !== 'trx' || typeof row.transactionHash !== 'string' ||
-    !/^[a-fA-F0-9]{64}$/.test(row.transactionHash) || typeof row.transferFromAddress !== 'string' ||
-    !row.transferFromAddress || row.transferFromAddress.length > 200 ||
-    (typeof row.amount !== 'string' && typeof row.amount !== 'number') || !/^\d{1,100}$/.test(String(row.amount)) ||
-    !safeInteger(row.timestamp)) return null
-  const amount = BigInt(String(row.amount))
-  if (amount < 1_000_000n) return null
-  return { hash: row.transactionHash.toLowerCase(), from: row.transferFromAddress, timestamp: String(row.timestamp), amount: decimalUnits(String(amount)) }
 }
 function tronGridTrx(value: unknown, wallet: string) {
   const row = objectValue(value), raw = objectValue(row?.raw_data), contracts = raw?.contract
@@ -101,7 +98,7 @@ async function requestJson(request: Fetcher, url: URL, key: string) {
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return await response.json() as unknown
 }
-async function insertTrade(pool: Database, wallet: Wallet, coin: 'trx' | 'usdt', trade: ReturnType<typeof tronscanTrx>, now: Date) {
+async function insertTrade(pool: Database, wallet: Wallet, coin: 'trx' | 'usdt', trade: TronScanTrxTransfer | null, now: Date) {
   if (!trade) return false
   const result = await pool.query(
     "INSERT INTO t_energy_wallet_trade_list(tx_hash,transferfrom_address,transferto_address,coin_name,amount,\"timestamp\",process_status,process_time,process_comments,get_time) " +
@@ -111,29 +108,20 @@ async function insertTrade(pool: Database, wallet: Wallet, coin: 'trx' | 'usdt',
   return (result.rowCount ?? 0) > 0
 }
 async function syncTronScanTrx(options: { pool: Database; request: Fetcher; wallet: Wallet; key: string; start: string; end: string; now: () => Date }) {
-  let offset = 0, inserted = 0
-  for (let page = 0; page < MAX_PAGES_PER_SOURCE; page++) {
-    const url = new URL('https://apilist.tronscanapi.com/api/new/transfer')
-    for (const [key, value] of Object.entries({
-      sort: '-timestamp', count: 'true', limit: String(PAGE_SIZE), start: String(offset),
-      address: options.wallet.receive_wallet, toAddress: options.wallet.receive_wallet, tokens: '_',
-      start_timestamp: options.start, end_timestamp: options.end,
-    })) url.searchParams.set(key, value)
-    const payload = objectValue(await requestJson(options.request, url, options.key))
-    if (!payload || !Array.isArray(payload.data) || !safeInteger(payload.total)) throw new Error('invalid TronScan transfer response')
-    for (const row of payload.data) {
-      const trade = tronscanTrx(row)
-      if (trade && await insertTrade(options.pool, options.wallet, 'trx', trade, options.now())) inserted++
+  let inserted = 0
+  for (let offset = 0; offset < TRONSCAN_TRX_MAX_OFFSET; offset += TRONSCAN_TRX_PAGE_SIZE) {
+    const url = createTronScanUrl(options.wallet.receive_wallet, options.start, options.end, offset)
+    const page = parseTronScanPage(await requestJson(options.request, url, options.key), options.wallet.receive_wallet)
+    for (const trade of page.trades) {
+      if (await insertTrade(options.pool, options.wallet, 'trx', trade, options.now())) inserted++
     }
-    if (payload.data.length < PAGE_SIZE || offset + PAGE_SIZE >= payload.total) break
-    offset += PAGE_SIZE
-    if (page === MAX_PAGES_PER_SOURCE - 1) throw new Error('TronScan pagination exceeded safety limit')
+    if (page.count < TRONSCAN_TRX_PAGE_SIZE) return inserted
   }
-  return inserted
+  throw new Error('TronScan pagination exceeded safety limit')
 }
 async function syncTronGridPages(options: {
   pool: Database; request: Fetcher; wallet: Wallet; key: string; initial: URL; path: string
-  nextParams: Record<string, string>; coin: 'trx' | 'usdt'; parse: (row: unknown, wallet: string) => ReturnType<typeof tronscanTrx>; now: () => Date
+  nextParams: Record<string, string>; coin: 'trx' | 'usdt'; parse: (row: unknown, wallet: string) => TronScanTrxTransfer | null; now: () => Date
 }) {
   const seen = new Set<string>()
   let url: URL | null = options.initial, inserted = 0
