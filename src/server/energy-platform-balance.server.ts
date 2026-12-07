@@ -14,12 +14,6 @@ type Platform = {
 type PlatformName = 1 | 2 | 3 | 4 | 5 | 6 | 7
 type Json = Record<string, any>
 const timeout = 6000
-class BalancePollError extends Error {
-  constructor(readonly reason: string) { super(reason) }
-}
-function requireConfig(condition: unknown, field: string) {
-  if (!condition) throw new BalancePollError('missing or invalid ' + field)
-}
 
 function objectValue(value: unknown): Json | null {
   if (typeof value === 'string') { try { value = JSON.parse(value) } catch { return null } }
@@ -51,9 +45,8 @@ function balanceFrom(payload: unknown, name: PlatformName): number | null {
   return null
 }
 async function responsePayload(response: Response): Promise<unknown> {
-  if (!response.ok) throw new BalancePollError('provider HTTP ' + response.status)
   const text = await response.text()
-  if (!text.trim()) throw new BalancePollError('empty provider response')
+  if (!response.ok || !text.trim()) return null
   try { return JSON.parse(text) } catch { return text }
 }
 function safeUrl(raw: string): URL {
@@ -74,62 +67,43 @@ function requestOptions(body?: unknown, headers: Record<string, string> = {}): R
   }
 }
 async function providerBalance(row: Platform, options: { fetcher: typeof fetch; now: () => number; tronGridKeys: string[] }) {
-  const name = Number(row.platform_name) as PlatformName, uid = String(row.platform_uid ?? '').trim()
-  const request = async (url: string, init?: RequestInit) => {
-    let response: Response
-    try { response = await options.fetcher(url, init ?? requestOptions()) }
-    catch (error) {
-      const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
-      throw new BalancePollError(timedOut ? 'provider timeout' : 'provider request failed')
-    }
-    return responsePayload(response)
-  }
+  const name = Number(row.platform_name) as PlatformName, uid = String(row.platform_uid ?? '')
+  const request = async (url: string, init?: RequestInit) =>
+    responsePayload(await options.fetcher(url, init ?? requestOptions()))
   let payload: unknown
   if (name === 1) {
-    requireConfig(uid, 'provider account ID')
-    if (!row.platform_apikey?.trim()) throw new BalancePollError('missing API credential')
+    if (!row.platform_apikey) return null
     const secret = decryptPlatformSecret(row.platform_apikey), time = String(Math.floor(options.now() / 1000))
     const sign = createHash('md5').update(secret + 'time' + time + 'uid' + uid).digest('hex')
     payload = await request('https://api.tronqq.com/openapi/v1/user/balance', requestOptions({ time: Number(time), uid, sign }))
   } else if (name === 2) {
-    if (!row.platform_apikey?.trim()) throw new BalancePollError('missing API credential')
+    if (!row.platform_apikey) return null
     payload = await request('https://api.wallet.buzz/?api=getBalance&apikey=' + encodeURIComponent(decryptPlatformSecret(row.platform_apikey)))
   } else if (name === 3) {
-    requireConfig(uid.length === 34, 'TRON wallet address')
-    requireConfig(options.tronGridKeys.length, 'TronGrid API key')
+    if (uid.length !== 34 || !options.tronGridKeys.length) return null
     const key = options.tronGridKeys[Math.floor(Math.random() * options.tronGridKeys.length)]
     payload = await request('https://api.trongrid.io/wallet/getaccountresource', requestOptions({ address: uid, visible: true }, { 'TRON-PRO-API-KEY': key }))
   } else if (name === 4) {
-    requireConfig(uid, 'provider account ID')
     payload = await request('https://trongas.io/api/userInfo', requestOptions({ username: uid }))
   } else if (name === 5) {
-    requireConfig(uid, 'provider account ID')
-    if (!process.env.THIRD_URL) throw new BalancePollError('missing THIRD_URL')
+    if (!process.env.THIRD_URL) return null
     const url = safeUrl(process.env.THIRD_URL)
     url.pathname = url.pathname.replace(/\/$/, '') + '/api/thirdpart/balance'
     url.searchParams.set('tg_uid', uid)
     payload = await request(url.toString())
   } else if (name === 6) {
-    if (!row.platform_apikey?.trim()) throw new BalancePollError('missing API credential')
+    if (!row.platform_apikey) return null
     payload = await request('https://admin.weidubot.cc/api/trc_api/user_info', requestOptions({ token: decryptPlatformSecret(row.platform_apikey) }))
   } else if (name === 7) {
-    requireConfig(uid, 'provider account ID')
-    if (!row.platform_apikey?.trim()) throw new BalancePollError('missing API credential')
+    if (!uid || !row.platform_apikey) return null
     const base = process.env.NL_API_BASE_URL || String(row.comments ?? '').match(/nl_api_url=([^\s]+)/i)?.[1] || NL_API_DEFAULT_BASE_URL
     const url = safeUrl(base)
     url.pathname = url.pathname.replace(/\/$/, '') + NL_API_ENDPOINTS.accountInfo
     url.searchParams.set('username', uid)
     url.searchParams.set('password', decryptPlatformSecret(row.platform_apikey))
     payload = await request(url.toString())
-  } else throw new BalancePollError('unsupported provider type')
-  const balance = balanceFrom(payload, name)
-  if (balance === null) {
-    const body = objectValue(payload)
-    const status = body?.code ?? body?.status
-    const code = typeof status === 'number' || typeof status === 'string' ? String(status) : ''
-    throw new BalancePollError('provider returned no valid balance' + (/^\d{1,8}$/.test(code) ? ' (provider code ' + code + ')' : ''))
-  }
-  return balance
+  } else return null
+  return balanceFrom(payload, name)
 }
 function formatBalance(value: number) {
   return Number.isInteger(value) ? String(value) : value.toFixed(6).replace(/0+$/, '').replace(/\\.$/, '')
@@ -179,7 +153,7 @@ async function loadTronGridKeys(pool: Database) {
       return (Array.isArray(raw) ? raw : String(raw ?? '').split(',')).map(String).map(item => item.trim()).filter(Boolean)
     })
   } catch { /* optional config rows can be absent on older installs */ }
-  return keys.length ? keys : String(process.env.TRONGRID_API_KEYS?.trim() || process.env.TRONGRID_API_KEY || '').split(/[\s,]+/).map(value => value.trim()).filter(Boolean)
+  return keys.length ? keys : String(process.env.TRONGRID_API_KEYS ?? '').split(',').map(value => value.trim()).filter(Boolean)
 }
 async function persistBalance(pool: Database, row: Platform, balance: number, now: () => number) {
   const threshold = numeric(row.alert_platform_balance) ?? 0
@@ -206,15 +180,10 @@ export async function refreshEnergyPlatformBalances(options: {
   for (const row of rows.rows) {
     if (!shouldContinue()) break
     scanned++
-    let balance: number
+    let balance: number | null
     try { balance = await providerBalance(row, { fetcher, now, tronGridKeys }) }
-    catch (error) {
-      const reason = error instanceof BalancePollError ? error.reason : 'provider setup or response read failed'
-      const providerType = Number(row.platform_name)
-      logger.error('getenergyplatformbalance failed for platform ' + row.rid + ' (provider type ' + (Number.isSafeInteger(providerType) ? providerType : 'unknown') + '): ' + reason)
-      failed++
-      continue
-    }
+    catch { logger.error('getenergyplatformbalance provider request failed for platform ' + row.rid); failed++; continue }
+    if (balance === null) { logger.error('getenergyplatformbalance returned no valid balance for platform ' + row.rid); failed++; continue }
     try {
       const saved = await persistBalance(pool, row, balance, now)
       if (!saved.changed) continue

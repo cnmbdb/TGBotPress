@@ -7,5 +7,3 @@ export function energyWalletStartTimestamp(latest, saved) {
   }
   return result.toString()
 }
-
-export { parseTronScanTrxPage, tronScanTrxPageUrl } from './tronscan-trx.js'
