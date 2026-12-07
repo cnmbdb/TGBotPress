@@ -52,7 +52,8 @@ function pricingValue(value: unknown) {
   const number = Number(value)
   return Number.isFinite(number) && number >= 0 ? String(value) : null
 }
-async function loadNlApiPoolCosts(comments: unknown): Promise<PoolCostPrices | null> {
+async function loadNlApiPoolCosts(username: string | null, encryptedKey: string | null, comments: unknown): Promise<PoolCostPrices | null> {
+  if (!username || !encryptedKey) return null
   const baseUrl = nlApiPricingBase(comments)
   if (!baseUrl) return null
   const cacheKey = `${baseUrl.toString()}|EP001`
@@ -61,16 +62,13 @@ async function loadNlApiPoolCosts(comments: unknown): Promise<PoolCostPrices | n
   const request = (async () => {
     try {
       const target = new URL(baseUrl)
-      target.pathname = `${target.pathname.replace(/\/$/, '')}/api/energy-pool/downstream-pricing`
-      target.searchParams.set('energyPoolId', 'EP001')
-      const headers: Record<string, string> = { Accept: 'application/json' }
-      const accessClientId = process.env.ENERGY_POOL_CF_ACCESS_CLIENT_ID?.trim()
-      const accessClientSecret = process.env.ENERGY_POOL_CF_ACCESS_CLIENT_SECRET?.trim()
-      if (accessClientId && accessClientSecret) {
-        headers['CF-Access-Client-Id'] = accessClientId
-        headers['CF-Access-Client-Secret'] = accessClientSecret
-      }
-      const response = await fetch(target, { headers, signal: AbortSignal.timeout(8_000), redirect: 'error', cache: 'no-store' })
+      target.pathname = `${target.pathname.replace(/\/$/, '')}/v1/get_downstream_pricing`
+      const response = await fetch(target, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password: decryptPlatformSecret(encryptedKey) }),
+        signal: AbortSignal.timeout(8_000), redirect: 'error', cache: 'no-store',
+      })
       if (!response.ok) return null
       const payload = await response.json().catch(() => null) as any
       const pricing = payload?.success === true ? payload.data : null
@@ -108,7 +106,7 @@ export function energyPlatformApi(request: Request) {
         const rids = z.array(id).max(100).parse((url.searchParams.get('rids') || '').split(',').filter(Boolean))
         if (!rids.length) return Response.json({ message: '请选择能量平台' }, { status: 400, headers })
         const result = await db.query('SELECT rid,platform_name,platform_uid,platform_apikey,comments FROM t_energy_platform WHERE rid=ANY($1::bigint[])', [rids])
-        const prices = Object.fromEntries(await Promise.all(result.rows.map(async row => [Number(row.rid), Number(row.platform_name) === 7 ? (await loadNlApiPoolCosts(row.comments)) || emptyPoolCostPrices : null] as const)))
+        const prices = Object.fromEntries(await Promise.all(result.rows.map(async row => [Number(row.rid), Number(row.platform_name) === 7 ? (await loadNlApiPoolCosts(row.platform_uid, row.platform_apikey, row.comments)) || emptyPoolCostPrices : null] as const)))
         return Response.json({ prices }, { headers })
       }
       if (url.searchParams.get('action') === 'options') {
