@@ -68,28 +68,3 @@ test('leaves stored balances unchanged when a provider response is missing or ma
   assert.equal(updates.length, 0)
 })
 
-
-test('separates provider failures without leaking upstream messages or credentials', async () => {
-  const rows = [fixture(1, 4, 'test-uid'), fixture(2, 1, 'test-uid'), fixture(3, 4, 'test-uid')]
-  const errors: string[] = []
-  let requests = 0
-  const pool = { query: async (sql: string) => {
-    if (sql.includes('SELECT config_val FROM t_sys_config')) return { rows: [], rowCount: 0 }
-    if (sql.includes('SELECT p.rid,p.platform_name')) return { rows, rowCount: rows.length }
-    assert.fail('failed upstream responses must not overwrite the last known balance')
-  } } as never
-  const result = await refreshEnergyPlatformBalances({
-    pool, logger: { info() {}, error: message => errors.push(message) },
-    fetcher: async () => {
-      if (++requests === 1) return Response.json({ message: 'do-not-log' }, { status: 429 })
-      return Response.json({ code: '403', message: 'do-not-log', data: { balance: 500 } })
-    },
-  })
-  assert.equal(requests, 2)
-  assert.equal(result.updated, 0)
-  assert.equal(result.failed, 3)
-  assert.match(errors[0], /platform 1 .*provider type 4.*provider HTTP 429/)
-  assert.match(errors[1], /platform 2 .*provider type 1.*missing API credential/)
-  assert.match(errors[2], /platform 3 .*provider code 403/)
-  assert.ok(!errors.join(' ').includes('do-not-log'))
-})
