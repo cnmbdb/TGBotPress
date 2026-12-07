@@ -9,7 +9,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "db:migrate": "tsx scripts/migrate.ts",
-    "test": "tsx --test src/server/*.test.ts && node --test scripts/*.test.mjs",
+    "test": "tsx --test src/server/*.test.ts src/plugins/module-lifecycle.test.ts && node --test scripts/*.test.mjs",
     "start": "node .output/server/index.mjs",
     "test:integration": "tsx --test src/server/*.integration.ts",
     "worker:cancel-unpaid-orders": "tsx src/worker/cancel-unpaid-orders.ts",
