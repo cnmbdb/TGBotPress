@@ -21,3 +21,13 @@ test('NL-API recharge history and order payloads carry credentials in the POST b
   assert.throws(() => createNlApiRechargeRequest('create', 'demo-user', 'secret', 0), /amount/)
   assert.throws(() => createNlApiRechargeRequest('history', '', 'secret'), /username/)
 })
+
+// The host uses createRequire.resolve before dynamically importing this capability.
+test('pool pricing capability resolves through the host require resolver', async () => {
+  const { createRequire } = await import('node:module')
+  const { pathToFileURL } = await import('node:url')
+  const resolveFromHost = createRequire(import.meta.url)
+  const entry = resolveFromHost.resolve('@tgbotpress/plugin-energy/pool-prices.js')
+  const capability = await import(pathToFileURL(entry).href)
+  assert.equal(typeof capability.loadDownstreamPoolPrices, 'function')
+})

@@ -1,6 +1,6 @@
 {
   "name": "@tgbotpress/plugin-energy",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "type": "module",
   "publishConfig": {
     "registry": "https://registry.npmjs.org"
@@ -28,7 +28,8 @@
     },
     "./pool-prices.js": {
       "types": "./src/pool-prices.d.ts",
-      "import": "./src/pool-prices.js"
+      "import": "./src/pool-prices.js",
+      "default": "./src/pool-prices.js"
     },
     "./units.js": {
       "types": "./src/units.d.ts",
