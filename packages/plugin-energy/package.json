@@ -1,6 +1,6 @@
 {
   "name": "@tgbotpress/plugin-energy",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "type": "module",
   "publishConfig": {
     "registry": "https://registry.npmjs.org"
@@ -53,6 +53,11 @@
       "types": "./src/notice-delivery.d.ts",
       "import": "./src/notice-delivery.js",
       "default": "./src/notice-delivery.js"
+    },
+    "./fast-mode.js": {
+      "types": "./src/fast-mode.d.ts",
+      "import": "./src/fast-mode.js",
+      "default": "./src/fast-mode.js"
     }
   },
   "files": [
