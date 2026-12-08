@@ -28,6 +28,9 @@ test('TRX-paid rental persists provider order, charges agent atomically, and doe
       INSERT INTO t_telegram_bot_user VALUES(9,7,'agent-1',10);
       INSERT INTO t_energy_platform VALUES(4,3,'pool-wallet','ciphertext-only-test',0,100000,1,'pool-a',0,NULL)
     `)
+    await pool.query('ALTER TABLE t_energy_platform ADD COLUMN fast_mode_enabled boolean NOT NULL DEFAULT false, ADD COLUMN fast_mode_enabled_at timestamptz')
+    await pool.query('ALTER TABLE t_energy_wallet_trade_list ADD COLUMN "timestamp" varchar(20), ADD COLUMN get_time timestamp')
+    await pool.query('CREATE TABLE t_energy_fast_observation(trade_rid bigint primary key,finalized_at timestamptz)')
     process.env.APP_ENV = 'local'
     process.env.TRON_SIGNER_URL = 'https://signer.test'
     process.env.TRON_SIGNER_TOKEN = '0123456789abcdef0123456789abcdef'
@@ -46,6 +49,21 @@ test('TRX-paid rental persists provider order, charges agent atomically, and doe
       platform_order_id: 'isolated-signer-order', source_type: 2, recovery_status: 2, use_trx: '0.75',
     })
     assert.equal((await syncTrxEnergyTrades({ pool, enabled: true, fetcher, logger: { error() {} } })).scanned, 0)
+    await pool.query("UPDATE t_energy_platform_bot SET agent_tg_uid=NULL WHERE rid=42")
+    await pool.query(`INSERT INTO t_energy_wallet_trade_list(rid,transferfrom_address,transferto_address,coin_name,amount,process_status,"timestamp",get_time) VALUES(52,'buyer-wallet','receiver','trx',12,1,(extract(epoch FROM now())*1000)::bigint::text,now())`)
+    await pool.query('INSERT INTO t_energy_fast_observation(trade_rid) VALUES(52)')
+    assert.equal((await syncTrxEnergyTrades({pool,enabled:true,fetcher,logger:{error(){}}})).scanned,0,'default-off platforms cannot take a non-final payment')
+    await pool.query("INSERT INTO t_energy_platform(rid,platform_name,platform_uid,platform_apikey,permission_id,platform_balance,seq_sn,poll_group,status,fast_mode_enabled,fast_mode_enabled_at) VALUES(5,3,'fast-wallet','ciphertext-only-test',0,100000,0,'pool-a',0,true,now()-interval '1 hour')")
+    assert.equal((await syncTrxEnergyTrades({pool,enabled:true,fetcher,logger:{error(){}}})).succeeded,1)
+    assert.equal((await pool.query('SELECT energy_platform_rid FROM t_energy_wallet_trade_list WHERE rid=52')).rows[0].energy_platform_rid,5,'fast trade must not fall back to higher-priority normal platform')
+    await pool.query(`INSERT INTO t_energy_wallet_trade_list(rid,transferfrom_address,transferto_address,coin_name,amount,process_status,"timestamp",get_time) VALUES(53,'buyer-wallet','receiver','trx',12,1,(extract(epoch FROM now())*1000)::bigint::text,now())`)
+    await pool.query('INSERT INTO t_energy_fast_observation(trade_rid) VALUES(53)')
+    await pool.query('UPDATE t_energy_platform SET fast_mode_enabled=false WHERE rid=5')
+    assert.equal((await syncTrxEnergyTrades({pool,enabled:true,fetcher,logger:{error(){}}})).scanned,0,'disabled fast mode waits for finality')
+    await pool.query('UPDATE t_energy_fast_observation SET finalized_at=now() WHERE trade_rid=53')
+    assert.equal((await syncTrxEnergyTrades({pool,enabled:true,fetcher,logger:{error(){}}})).succeeded,1)
+    assert.equal((await pool.query('SELECT energy_platform_rid FROM t_energy_wallet_trade_list WHERE rid=53')).rows[0].energy_platform_rid,4,'confirmed trade returns to normal priority')
+
   } finally {
     if (previous.appEnv === undefined) delete process.env.APP_ENV; else process.env.APP_ENV = previous.appEnv
     if (previous.signerUrl === undefined) delete process.env.TRON_SIGNER_URL; else process.env.TRON_SIGNER_URL = previous.signerUrl
@@ -75,6 +93,9 @@ test('ambiguous provider failure remains claimed to prevent a duplicate paid ord
       INSERT INTO t_energy_platform_package VALUES(8,7,12,65000,1,NULL);
       INSERT INTO t_energy_platform VALUES(1,4,3,'pool-wallet','ciphertext-only-test',0,100000,1,'pool-a',0,NULL)
     `)
+    await pool.query('ALTER TABLE t_energy_platform ADD COLUMN fast_mode_enabled boolean NOT NULL DEFAULT false, ADD COLUMN fast_mode_enabled_at timestamptz')
+    await pool.query('ALTER TABLE t_energy_wallet_trade_list ADD COLUMN "timestamp" varchar(20), ADD COLUMN get_time timestamp')
+    await pool.query('CREATE TABLE t_energy_fast_observation(trade_rid bigint primary key,finalized_at timestamptz)')
     process.env.APP_ENV = 'local'
     process.env.TRON_SIGNER_URL = 'https://signer.test'
     process.env.TRON_SIGNER_TOKEN = '0123456789abcdef0123456789abcdef'

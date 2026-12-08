@@ -50,6 +50,13 @@ jobs:
       - run: npx tsx --test src/server/send-energy-telegram.integration.ts
         env:
           ENERGY_TEST_DATABASE_URL: postgres://tg_energy_package_test_user:integration-test@127.0.0.1:5432/energy_test
+      - run: node -e "const {Client}=require('pg'); (async()=>{const c=new Client(process.env.TEST_ADMIN_DB);await c.connect();await c.query('CREATE DATABASE fast_test');await c.end()})().catch(e=>{console.error(e);process.exit(1)})"
+        env:
+          TEST_ADMIN_DB: postgres://tg_energy_package_test_user:integration-test@127.0.0.1:5432/tg_energy_package_test_db
+      - run: npx tsx --test src/server/energy-fast-mode.integration.ts src/server/trx-energy-trade-worker.integration.ts
+        env:
+          FAST_ENERGY_TEST_DATABASE_URL: postgres://tg_energy_package_test_user:integration-test@127.0.0.1:5432/fast_test
+          PLATFORM_INTEGRATION_DATABASE_URL: postgres://tg_energy_package_test_user:integration-test@127.0.0.1:5432/fast_test
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -75,6 +82,7 @@ jobs:
       - run: node --test scripts/builtin-package-update-node-options.test.mjs scripts/builtin-plugin-overrides.test.mjs
       - run: node --test packages/plugin-energy/test/nl-api.test.mjs
       - run: node --test packages/plugin-energy/test/notice-delivery.test.mjs
+      - run: node --test packages/plugin-energy/test/fast-mode.test.mjs
       - run: npx tsx --test src/plugins/package-installer.test.ts src/plugins/plugin-deployment.test.ts src/plugins/plugin-runtime.test.ts src/plugins/cloneproxy/lifecycle.test.ts
       - name: Publish missing package versions
         env:

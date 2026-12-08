@@ -48,7 +48,7 @@ const fields = {
   platform_uid: z.string().trim().max(100).default(''), permission_id: z.coerce.number().int().min(0).max(2_147_483_647).default(0),
   alert_platform_balance: z.string().regex(/^\d{1,20}(?:\.\d{1,6})?$/).default('0'),
   tg_notice_obj: z.string().trim().max(200).default(''), tg_notice_bot_rid: z.union([id, z.null()]),
-  seq_sn: z.coerce.number().int().min(0).max(2_147_483_647).default(0), comments: z.string().trim().max(3000).default(''),
+  seq_sn: z.coerce.number().int().min(0).max(2_147_483_647).default(0), fast_mode_enabled: z.boolean().optional(), comments: z.string().trim().max(3000).default(''),
 }
 export function energyPlatformApi(request: Request) {
   return run(async () => {
@@ -89,7 +89,7 @@ export function energyPlatformApi(request: Request) {
       const search = `%${input.search.replace(/[!%_]/g, c => `!${c}`)}%`
       const where = `($1='%%' OR COALESCE(p.platform_uid,'') ILIKE $1 ESCAPE '!')`
       const total = await db.query(`SELECT count(*)::int AS total FROM t_energy_platform p WHERE ${where}`, [search])
-      const result = await db.query(`SELECT p.rid,p.poll_group,p.platform_name,p.status,p.platform_uid,p.permission_id,p.platform_balance::text AS platform_balance,p.alert_platform_balance::text AS alert_platform_balance,(NULLIF(BTRIM(p.platform_apikey),'') IS NOT NULL) AS api_key_configured,p.tg_notice_obj,p.tg_notice_bot_rid,b.bot_firstname,b.bot_username,p.seq_sn,to_char(p.last_alert_time,'YYYY-MM-DD HH24:MI:SS') AS last_alert_time,p.comments,to_char(p.create_time,'YYYY-MM-DD HH24:MI:SS') AS create_time,to_char(p.update_time,'YYYY-MM-DD HH24:MI:SS') AS update_time FROM t_energy_platform p LEFT JOIN t_telegram_bot b ON b.rid=p.tg_notice_bot_rid WHERE ${where} ORDER BY p.rid DESC LIMIT $2 OFFSET $3`, [search, input.pageSize, (input.page - 1) * input.pageSize])
+      const result = await db.query(`SELECT p.rid,p.poll_group,p.platform_name,p.status,p.platform_uid,p.permission_id,p.platform_balance::text AS platform_balance,p.alert_platform_balance::text AS alert_platform_balance,(NULLIF(BTRIM(p.platform_apikey),'') IS NOT NULL) AS api_key_configured,p.tg_notice_obj,p.tg_notice_bot_rid,p.fast_mode_enabled,b.bot_firstname,b.bot_username,p.seq_sn,to_char(p.last_alert_time,'YYYY-MM-DD HH24:MI:SS') AS last_alert_time,p.comments,to_char(p.create_time,'YYYY-MM-DD HH24:MI:SS') AS create_time,to_char(p.update_time,'YYYY-MM-DD HH24:MI:SS') AS update_time FROM t_energy_platform p LEFT JOIN t_telegram_bot b ON b.rid=p.tg_notice_bot_rid WHERE ${where} ORDER BY p.rid DESC LIMIT $2 OFFSET $3`, [search, input.pageSize, (input.page - 1) * input.pageSize])
       const rows = result.rows.map(row => ({ ...row, platform_name_label: platformNames[Number(row.platform_name)] || `未知平台(${row.platform_name})`, poll_group_label: `${row.poll_group} 组`, enabled: Number(row.status) === 0 }))
       return Response.json({ rows, total: total.rows[0].total, page: input.page, pageSize: input.pageSize, canAdd: permitted(user, '添加能量平台', 'add'), canEdit: permitted(user, '修改能量平台', 'update'), canManageKey: permitted(user, '修改apikey', 'updateapikey'), canDelete: permitted(user, '删除能量平台', 'delete'), canChangeStatus: permitted(user, '修改能量平台', 'change_status'), canRecharge: permitted(user, '修改能量平台', 'nlapi_recharge') }, { headers })
     }
@@ -137,10 +137,10 @@ export function energyPlatformApi(request: Request) {
         await client.query('BEGIN')
         let rid: number
         if (operation === 'create') {
-          const created = await client.query(`INSERT INTO t_energy_platform(poll_group,platform_name,platform_uid,permission_id,alert_platform_balance,platform_apikey,tg_notice_obj,tg_notice_bot_rid,seq_sn,comments,create_time) VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,now()) RETURNING rid`, [input.poll_group,input.platform_name,input.platform_uid,input.permission_id,input.alert_platform_balance,encrypted,input.tg_notice_obj,input.tg_notice_bot_rid,input.seq_sn,input.comments])
+          const created = await client.query(`INSERT INTO t_energy_platform(poll_group,platform_name,platform_uid,permission_id,alert_platform_balance,platform_apikey,tg_notice_obj,tg_notice_bot_rid,seq_sn,comments,fast_mode_enabled,fast_mode_enabled_at,create_time) VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,COALESCE($11,false),CASE WHEN $11=true THEN now() ELSE NULL END,now()) RETURNING rid`, [input.poll_group,input.platform_name,input.platform_uid,input.permission_id,input.alert_platform_balance,encrypted,input.tg_notice_obj,input.tg_notice_bot_rid,input.seq_sn,input.comments,input.fast_mode_enabled ?? false])
           rid = created.rows[0].rid
         } else {
-          const updated = await client.query(`UPDATE t_energy_platform SET poll_group=$2,platform_name=$3,platform_uid=NULLIF($4,''),alert_platform_balance=$5,tg_notice_obj=$6,tg_notice_bot_rid=$7,seq_sn=$8,comments=$9,update_time=now() WHERE rid=$1 RETURNING rid`, [input.rid,input.poll_group,input.platform_name,input.platform_uid,input.alert_platform_balance,input.tg_notice_obj,input.tg_notice_bot_rid,input.seq_sn,input.comments])
+          const updated = await client.query(`UPDATE t_energy_platform SET poll_group=$2,platform_name=$3,platform_uid=NULLIF($4,''),alert_platform_balance=$5,tg_notice_obj=$6,tg_notice_bot_rid=$7,seq_sn=$8,comments=$9,fast_mode_enabled_at=CASE WHEN $10::boolean=true AND NOT fast_mode_enabled THEN now() WHEN $10::boolean=false THEN NULL ELSE fast_mode_enabled_at END,fast_mode_enabled=COALESCE($10::boolean,fast_mode_enabled),update_time=now() WHERE rid=$1 RETURNING rid`, [input.rid,input.poll_group,input.platform_name,input.platform_uid,input.alert_platform_balance,input.tg_notice_obj,input.tg_notice_bot_rid,input.seq_sn,input.comments,input.fast_mode_enabled ?? null])
           if (!updated.rowCount) { await client.query('ROLLBACK'); return Response.json({ message: '能量平台不存在' }, { status: 404, headers }) }
           rid = updated.rows[0].rid
         }

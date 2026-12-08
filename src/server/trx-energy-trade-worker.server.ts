@@ -1,12 +1,15 @@
 import type { Pool } from 'pg'
 import { db } from './db.server'
 import { placeOrder, type Platform } from './ai-energy-order-worker.server'
+import { loadBuiltinPluginCapability } from '../plugins/builtin-plugin-capabilities.server'
 
 type Database = Pick<Pool, 'query' | 'connect'>
 type Logger = Pick<Console, 'error'> & Partial<Pick<Console, 'info'>>
 type Trade = {
   rid: number
   detected_age_ms: string | null
+  fast_unfinalized: boolean
+  payment_timestamp: string
   transferfrom_address: string
   amount: string
   poll_group: string
@@ -30,7 +33,7 @@ async function claim(pool: Database, shouldContinue: () => boolean): Promise<Tra
   try {
     await client.query('BEGIN')
     const result = await client.query<Trade>(
-      "SELECT a.rid,(extract(epoch from (now()::timestamp - a.get_time))*1000)::bigint::text AS detected_age_ms,a.transferfrom_address,a.amount::text,b.poll_group,b.status AS bot_status,b.bot_rid,b.rid AS energy_platform_bot_rid,b.agent_tg_uid::text FROM t_energy_wallet_trade_list a JOIN t_energy_platform_bot b ON a.transferto_address=b.receive_wallet WHERE a.process_status=1 AND lower(a.coin_name)='trx' ORDER BY a.rid LIMIT 1 FOR UPDATE OF a SKIP LOCKED",
+      "SELECT a.rid,a.\"timestamp\" AS payment_timestamp,EXISTS(SELECT 1 FROM t_energy_fast_observation f WHERE f.trade_rid=a.rid AND f.finalized_at IS NULL) AS fast_unfinalized,(extract(epoch from (now()::timestamp - a.get_time))*1000)::bigint::text AS detected_age_ms,a.transferfrom_address,a.amount::text,b.poll_group,b.status AS bot_status,b.bot_rid,b.rid AS energy_platform_bot_rid,b.agent_tg_uid::text FROM t_energy_wallet_trade_list a JOIN t_energy_platform_bot b ON a.transferto_address=b.receive_wallet WHERE a.process_status=1 AND lower(a.coin_name)='trx' AND (NOT EXISTS(SELECT 1 FROM t_energy_fast_observation f WHERE f.trade_rid=a.rid AND f.finalized_at IS NULL) OR EXISTS(SELECT 1 FROM t_energy_platform fp WHERE fp.poll_group=b.poll_group AND fp.status=0 AND fp.fast_mode_enabled=true AND fp.fast_mode_enabled_at <= CASE WHEN a.\"timestamp\" ~ '^[0-9]{1,16}$' THEN to_timestamp(a.\"timestamp\"::double precision/1000) ELSE NULL END)) ORDER BY a.rid LIMIT 1 FOR UPDATE OF a SKIP LOCKED",
     )
     const row = result.rows[0]
     if (!row) { await client.query('ROLLBACK'); return null }
@@ -91,12 +94,15 @@ async function processOne(pool: Database, fetcher: typeof fetch, row: Trade, sho
   const agent = await getAgentCharge(pool, row, pkg)
   if (agent.error) { await setTrade(pool, row.rid, 4, agent.error); return 'failed' as const }
   const platforms = await pool.query<PlatformRow>(
-    "SELECT rid,platform_name,platform_uid,platform_apikey,permission_id,platform_balance::text,seq_sn,comments FROM t_energy_platform WHERE poll_group=$1 AND status=0 AND platform_apikey IS NOT NULL AND ((platform_name=3 AND platform_balance >= $2) OR (platform_name IN (1,2,4,5,6,7) AND platform_balance>0)) ORDER BY seq_sn DESC,rid LIMIT 100",
-    [row.poll_group, pkg.energy_amount],
+    "SELECT rid,platform_name,platform_uid,platform_apikey,permission_id,platform_balance::text,seq_sn,comments,fast_mode_enabled FROM t_energy_platform WHERE poll_group=$1 AND status=0 AND platform_apikey IS NOT NULL AND ((platform_name=3 AND platform_balance >= $2) OR (platform_name IN (1,2,4,5,6,7) AND platform_balance>0)) AND CASE WHEN $3::boolean=false THEN true WHEN $4::text ~ '^[0-9]{1,16}$' THEN (fast_mode_enabled=true AND fast_mode_enabled_at<=to_timestamp($4::double precision/1000)) ELSE false END ORDER BY seq_sn DESC,rid LIMIT 100",
+    [row.poll_group, pkg.energy_amount, row.fast_unfinalized, row.payment_timestamp],
   )
-  if (!platforms.rows.length) { await setTrade(pool, row.rid, 4, '机器人无可用能量平台，请质押或者充值平台'); return 'failed' as const }
+  const fastPolicy = row.fast_unfinalized ? await loadBuiltinPluginCapability('energy','fast-mode.js') as {fastPlatformAllowed?:(platform:unknown,unfinalized:boolean)=>boolean}|null : null
+  if (row.fast_unfinalized && typeof fastPolicy?.fastPlatformAllowed !== 'function') { await setTrade(pool, row.rid, 1, '快速模式插件不可用，等待最终确认'); return 'failed' as const }
+  const eligible = row.fast_unfinalized ? platforms.rows.filter(platform => fastPolicy!.fastPlatformAllowed!(platform, true)) : platforms.rows
+  if (!eligible.length) { await setTrade(pool, row.rid, row.fast_unfinalized ? 1 : 4, row.fast_unfinalized ? '快速平台不可用，等待最终确认' : '机器人无可用能量平台，请质押或者充值平台'); return 'failed' as const }
   const errors: number[] = []
-  for (const platform of platforms.rows) {
+  for (const platform of eligible) {
     if (!shouldContinue()) { await setTrade(pool, row.rid, 1, 'TanStack worker 停止；订单可安全重试'); return 'failed' as const }
     let result
     const supplierStarted = Date.now()

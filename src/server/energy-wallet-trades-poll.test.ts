@@ -34,9 +34,13 @@ test('energy wallet polls all three legacy feeds and inserts exact, idempotent T
         rid: 7, receive_wallet: wallet, get_tx_time: null,
         latest_trx_timestamp: '0', latest_usdt_timestamp: '0',
       }], rowCount: 1 }
+      if (sql.includes('FROM t_energy_fast_observation') && (sql.startsWith('SELECT') || sql.startsWith('UPDATE'))) return {rows: [],rowCount: 0}
+      if (sql.includes('FROM t_energy_platform_bot b JOIN t_energy_platform p')) return {rows: [],rowCount: 0}
       if (sql.includes('FROM t_sys_config')) {
         return { rows: [{ config_val: JSON.stringify({ keys: values[0] === 'trongrid_api_keys' ? 'grid-key' : 'scan-key' }) }], rowCount: 1 }
       }
+      if (sql.startsWith('UPDATE t_energy_fast_observation')) return { rows: [], rowCount: 0 }
+      if (sql.includes('FROM t_energy_platform_bot b JOIN t_energy_platform p')) return { rows: [], rowCount: 0 }
       if (sql.startsWith('INSERT INTO t_energy_wallet_trade_list')) {
         const [txHash, from, to, coin, amount] = values as string[]
         if (stored.has(txHash)) return { rows: [], rowCount: 0 }
@@ -125,6 +129,7 @@ test('confirmed sources run concurrently; slow or failed source cannot delay dis
   const pool = { query: async (sql: string, values: unknown[] = []) => {
     if (sql.includes('FROM t_energy_platform_bot w')) return { rows: [{ rid: 1, receive_wallet: wallet, get_tx_time: null, latest_trx_timestamp: '0', latest_usdt_timestamp: '0' }] }
     if (sql.includes('FROM t_sys_config')) return { rows: [{config_val: JSON.stringify({keys: 'fixture'})}] }
+    if (sql.startsWith('UPDATE t_energy_fast_observation') || sql.includes('FROM t_energy_platform_bot b JOIN t_energy_platform p')) return {rows: [],rowCount: 0}
     if (sql.startsWith('INSERT INTO t_energy_wallet_trade_list')) { seen.push(String(values[0])); gridInserted(); return {rows: [],rowCount: 1} }
     throw new Error('unexpected SQL')
   } }
@@ -147,6 +152,7 @@ test('TronGrid rejects failed or missing transaction execution results', async (
   const pool = { query: async (sql: string, values: unknown[] = []) => {
     if (sql.includes('FROM t_energy_platform_bot w')) return {rows: [{rid: 1, receive_wallet: wallet, get_tx_time: null, latest_trx_timestamp: '0', latest_usdt_timestamp: '0'}]}
     if (sql.includes('FROM t_sys_config')) return {rows: values[0] === 'trongrid_api_keys' ? [{config_val: JSON.stringify({keys: 'fixture'})}] : []}
+    if (sql.startsWith('UPDATE t_energy_fast_observation') || sql.includes('FROM t_energy_platform_bot b JOIN t_energy_platform p')) return {rows: [],rowCount: 0}
     if (sql.startsWith('INSERT INTO t_energy_wallet_trade_list')) {inserted.push(String(values[0])); return {rows: [], rowCount: 1}}
     throw new Error('unexpected SQL')
   } }

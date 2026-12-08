@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import { db } from './db.server'
 import { decimalUnits } from '@tgbotpress/plugin-energy/units.js'
+import { loadBuiltinPluginCapability } from '../plugins/builtin-plugin-capabilities.server'
 import * as energyPoll from '@tgbotpress/plugin-energy/poll.js'
 import {
   TRONSCAN_TRX_MAX_OFFSET, TRONSCAN_TRX_PAGE_SIZE, parseTronScanTrxPage, tronScanTrxPageUrl,
@@ -106,6 +107,7 @@ async function insertTrade(pool: Database, wallet: Wallet, coin: 'trx' | 'usdt',
     "VALUES($1,$2,$3,$4,$5,$6,1,$7,'待处理',$7) ON CONFLICT (tx_hash) DO NOTHING RETURNING rid",
     [trade.hash, trade.from, wallet.receive_wallet, coin, trade.amount, trade.timestamp, now],
   )
+  if (coin === 'trx') await pool.query('UPDATE t_energy_fast_observation f SET finalized_at=now() FROM t_energy_wallet_trade_list t WHERE f.trade_rid=t.rid AND t.tx_hash=$1 AND f.finalized_at IS NULL', [trade.hash])
   const inserted = (result.rowCount ?? 0) > 0
   if (inserted) logger.info?.(`Energy wallet detected trade=${result.rows[0]?.rid ?? "unknown"} wallet=${wallet.rid} coin=${coin} chain_to_detection_ms=${Math.max(0, now.getTime() - Number(trade.timestamp))}`)
   return inserted
@@ -158,13 +160,27 @@ export async function syncEnergyWalletTrades(options: {
   const logger = options.logger ?? console, now = options.now ?? (() => new Date())
   const wallets = await pool.query<Wallet>(
     "SELECT w.rid,w.receive_wallet,w.get_tx_time::text AS get_tx_time," +
-    "COALESCE((SELECT max(t.\"timestamp\"::numeric)::text FROM t_energy_wallet_trade_list t WHERE t.transferto_address=w.receive_wallet AND t.coin_name='trx' AND t.\"timestamp\" ~ '^[0-9]+$'),'0') AS latest_trx_timestamp," +
+    "COALESCE((SELECT max(t.\"timestamp\"::numeric)::text FROM t_energy_wallet_trade_list t WHERE t.transferto_address=w.receive_wallet AND t.coin_name='trx' AND t.\"timestamp\" ~ '^[0-9]+$' AND NOT EXISTS(SELECT 1 FROM t_energy_fast_observation f WHERE f.trade_rid=t.rid AND f.finalized_at IS NULL)),'0') AS latest_trx_timestamp," +
     "COALESCE((SELECT max(t.\"timestamp\"::numeric)::text FROM t_energy_wallet_trade_list t WHERE t.transferto_address=w.receive_wallet AND t.coin_name='usdt' AND t.\"timestamp\" ~ '^[0-9]+$'),'0') AS latest_usdt_timestamp " +
     "FROM t_energy_platform_bot w WHERE w.status=0 AND length(w.receive_wallet)=34 ORDER BY w.rid",
   )
   if (!shouldContinue()) return { wallets: wallets.rows.length, inserted: 0, skipped: true }
   const [gridKeys, scanKeys] = await Promise.all([providerKeys(pool, 'trongrid'), providerKeys(pool, 'tronscan')])
   let inserted = 0, cursor = 0
+  let fastResult: Promise<number> | undefined
+  const fastCapability = await loadBuiltinPluginCapability('energy','fast-mode.js') as {scanFastTrx?:(options:any)=>Promise<number>;reportUnfinalizedFastTrades?:(pool:unknown,logger:Logger)=>Promise<number>;reconcileFastTrades?:(options:any)=>Promise<number>}|null
+  const finalityCheck = gridKeys.length && typeof fastCapability?.reconcileFastTrades === 'function' ? fastCapability.reconcileFastTrades({pool,request,key:gridKeys[Math.floor(Math.random()*gridKeys.length)],logger,shouldContinue}).catch(error=>{logger.error(`Energy fast finality setup failed: ${error instanceof Error ? error.message : 'database error'}`);return 0}) : Promise.resolve(0)
+  if (typeof fastCapability?.reportUnfinalizedFastTrades === 'function') await fastCapability.reportUnfinalizedFastTrades(pool,logger).catch(error=>logger.error(`Energy fast reconciliation failed: ${error instanceof Error ? error.message : 'database error'}`))
+  if (gridKeys.length && typeof fastCapability?.scanFastTrx === 'function' && shouldContinue()) {
+    try {
+      const enabledWallets = await pool.query<Wallet>("SELECT DISTINCT b.rid,b.receive_wallet,b.get_tx_time,NULL::text AS latest_trx_timestamp,NULL::text AS latest_usdt_timestamp FROM t_energy_platform_bot b JOIN t_energy_platform p ON p.poll_group=b.poll_group WHERE b.status=0 AND p.status=0 AND p.fast_mode_enabled=true AND length(b.receive_wallet)=34")
+      // Fast discovery must not wait for confirmed API polling, and writes through the same
+      // transaction-hash uniqueness constraint used by the normal path.
+      const fastWork = fastCapability.scanFastTrx({pool,request,wallets:enabledWallets.rows,key:gridKeys[Math.floor(Math.random()*gridKeys.length)],now,logger,shouldContinue})
+      // The confirmed sources below run concurrently with fast discovery.
+      fastResult = fastWork.catch(error => { logger.error(`Energy fast scan failed: ${error instanceof Error ? error.message : 'provider error'}`); return 0 })
+    } catch (error) { logger.error(`Energy fast setup failed: ${error instanceof Error ? error.message : 'database error'}`) }
+  }
   await Promise.all(Array.from({ length: Math.min(5, wallets.rows.length) }, async () => {
     while (cursor < wallets.rows.length && shouldContinue()) {
       const wallet = wallets.rows[cursor++]
@@ -200,6 +216,8 @@ export async function syncEnergyWalletTrades(options: {
       inserted += (await Promise.all(sources)).reduce((sum, count) => sum + count, 0)
     }
   }))
+  inserted += await (fastResult ?? Promise.resolve(0))
+  await finalityCheck
   return { wallets: wallets.rows.length, inserted, skipped: false }
 }
 
