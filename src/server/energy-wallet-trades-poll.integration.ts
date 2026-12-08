@@ -10,7 +10,7 @@ test('energy wallet polling writes idempotent records to an isolated PostgreSQL 
   assert.ok(/^energy_wallet_poll_test_/.test(decodeURIComponent(url.pathname.slice(1))), 'database name must use the dedicated test prefix')
   assert.ok(/^energy_wallet_poll_test_/.test(decodeURIComponent(url.username)), 'database role must use the dedicated test prefix')
   const dockerBridgeIp = /^172\.(1[6-9]|2[0-9]|3[01])\.\d{1,3}\.\d{1,3}$/.test(url.hostname)
-  assert.ok(url.hostname === 'energy-poll-pg' || (process.env.TG_ENERGY_WALLET_POLL_TEST_ALLOW_PRIVATE_DB === '1' && dockerBridgeIp),
+  assert.ok(url.hostname === 'energy-poll-pg' || url.hostname === '127.0.0.1' || url.hostname === 'localhost' || (process.env.TG_ENERGY_WALLET_POLL_TEST_ALLOW_PRIVATE_DB === '1' && dockerBridgeIp),
     'integration may only connect to energy-poll-pg or its explicitly allowed private Docker bridge IP')
   const schema = 'energy_poll_' + randomUUID().replaceAll('-', '')
   const pool = new Pool({ connectionString, max: 1 })
@@ -30,9 +30,9 @@ test('energy wallet polling writes idempotent records to an isolated PostgreSQL 
     const request = async (input: string | URL) => {
       const url = new URL(String(input))
       if (url.hostname === 'apilist.tronscanapi.com') return new Response(JSON.stringify({
-        total: 1, data: [{
-          transactionHash: txHash, transferFromAddress: wallet, timestamp: 1_798_000_000_000,
-          amount: '2500000', contractRet: 'SUCCESS', tokenInfo: { tokenId: '_', tokenAbbr: 'trx' },
+        code: 200, data: [{
+          hash: txHash, from: wallet, to: wallet, block_timestamp: 1_798_000_000_000,
+          amount: '2500000', confirmed: 1, revert: 0, contract_ret: 'SUCCESS', contract_type: 'TransferContract', symbol: 'trx', decimals: 6,
         }],
       }))
       if (url.pathname.endsWith('/transactions/trc20')) return new Response(JSON.stringify({
@@ -43,9 +43,9 @@ test('energy wallet polling writes idempotent records to an isolated PostgreSQL 
       }))
       if (url.pathname.endsWith('/transactions')) return new Response(JSON.stringify({
         data: [{
-          txID: txHash, raw_data: { timestamp: 1_798_000_000_001, contract: [{
+          txID: txHash, ret: [{ contractRet: 'SUCCESS' }], raw_data: { timestamp: 1_798_000_000_001, contract: [{
             type: 'TransferContract', parameter: { value: {
-              owner_address: '41' + '00'.repeat(20), to_address: '41' + '00'.repeat(20), amount: '150000',
+              owner_address: '41' + '00'.repeat(20), to_address: '41' + '00'.repeat(20), amount: '2500000',
             } },
           }] },
         }],

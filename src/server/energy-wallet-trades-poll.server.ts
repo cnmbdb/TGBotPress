@@ -14,7 +14,7 @@ const parseTronScanPage = energyPoll.parseTronScanTrxPage ?? parseTronScanTrxPag
 const { energyWalletStartTimestamp } = energyPoll
 
 type Database = Pick<Pool, 'query'>
-type Logger = Pick<Console, 'error'>
+type Logger = Pick<Console, 'error'> & Partial<Pick<Console, 'info'>>
 type Wallet = { rid: number; receive_wallet: string; get_tx_time: Date | string | null; latest_trx_timestamp: string | null; latest_usdt_timestamp: string | null }
 type Json = Record<string, unknown>
 type Fetcher = (input: string | URL, init?: RequestInit) => Promise<Response>
@@ -38,10 +38,11 @@ function decodeTronAddress(hex: unknown): string | null {
 }
 function tronGridTrx(value: unknown, wallet: string) {
   const row = objectValue(value), raw = objectValue(row?.raw_data), contracts = raw?.contract
+  const result = Array.isArray(row?.ret) ? objectValue(row.ret[0]) : null
   const contract = Array.isArray(contracts) ? objectValue(contracts[0]) : null
   const parameter = objectValue(contract?.parameter), detail = objectValue(parameter?.value)
   if (!row || !detail || typeof row.txID !== 'string' || !/^[a-fA-F0-9]{64}$/.test(row.txID) ||
-    contract?.type !== 'TransferContract' || !safeInteger(raw?.timestamp) ||
+    contract?.type !== 'TransferContract' || result?.contractRet !== 'SUCCESS' || !safeInteger(raw?.timestamp) ||
     (typeof detail.amount !== 'string' && typeof detail.amount !== 'number') || !/^\d{1,100}$/.test(String(detail.amount))) return null
   const to = decodeTronAddress(detail.to_address), from = decodeTronAddress(detail.owner_address), amount = BigInt(String(detail.amount))
   if (!from || to !== wallet || amount < 100_000n) return null
@@ -98,22 +99,24 @@ async function requestJson(request: Fetcher, url: URL, key: string) {
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return await response.json() as unknown
 }
-async function insertTrade(pool: Database, wallet: Wallet, coin: 'trx' | 'usdt', trade: TronScanTrxTransfer | null, now: Date) {
+async function insertTrade(pool: Database, wallet: Wallet, coin: 'trx' | 'usdt', trade: TronScanTrxTransfer | null, now: Date, logger: Logger) {
   if (!trade) return false
   const result = await pool.query(
     "INSERT INTO t_energy_wallet_trade_list(tx_hash,transferfrom_address,transferto_address,coin_name,amount,\"timestamp\",process_status,process_time,process_comments,get_time) " +
-    "VALUES($1,$2,$3,$4,$5,$6,1,$7,'待处理',$7) ON CONFLICT (tx_hash) DO NOTHING",
+    "VALUES($1,$2,$3,$4,$5,$6,1,$7,'待处理',$7) ON CONFLICT (tx_hash) DO NOTHING RETURNING rid",
     [trade.hash, trade.from, wallet.receive_wallet, coin, trade.amount, trade.timestamp, now],
   )
-  return (result.rowCount ?? 0) > 0
+  const inserted = (result.rowCount ?? 0) > 0
+  if (inserted) logger.info?.(`Energy wallet detected trade=${result.rows[0]?.rid ?? "unknown"} wallet=${wallet.rid} coin=${coin} chain_to_detection_ms=${Math.max(0, now.getTime() - Number(trade.timestamp))}`)
+  return inserted
 }
-async function syncTronScanTrx(options: { pool: Database; request: Fetcher; wallet: Wallet; key: string; start: string; end: string; now: () => Date }) {
+async function syncTronScanTrx(options: { pool: Database; request: Fetcher; wallet: Wallet; key: string; start: string; end: string; now: () => Date; logger: Logger }) {
   let inserted = 0
   for (let offset = 0; offset < TRONSCAN_TRX_MAX_OFFSET; offset += TRONSCAN_TRX_PAGE_SIZE) {
     const url = createTronScanUrl(options.wallet.receive_wallet, options.start, options.end, offset)
     const page = parseTronScanPage(await requestJson(options.request, url, options.key), options.wallet.receive_wallet)
     for (const trade of page.trades) {
-      if (await insertTrade(options.pool, options.wallet, 'trx', trade, options.now())) inserted++
+      if (await insertTrade(options.pool, options.wallet, 'trx', trade, options.now(), options.logger)) inserted++
     }
     if (page.count < TRONSCAN_TRX_PAGE_SIZE) return inserted
   }
@@ -121,7 +124,7 @@ async function syncTronScanTrx(options: { pool: Database; request: Fetcher; wall
 }
 async function syncTronGridPages(options: {
   pool: Database; request: Fetcher; wallet: Wallet; key: string; initial: URL; path: string
-  nextParams: Record<string, string>; coin: 'trx' | 'usdt'; parse: (row: unknown, wallet: string) => TronScanTrxTransfer | null; now: () => Date
+  nextParams: Record<string, string>; coin: 'trx' | 'usdt'; parse: (row: unknown, wallet: string) => TronScanTrxTransfer | null; now: () => Date; logger: Logger
 }) {
   const seen = new Set<string>()
   let url: URL | null = options.initial, inserted = 0
@@ -132,7 +135,7 @@ async function syncTronGridPages(options: {
     if (!payload || !Array.isArray(payload.data)) throw new Error('invalid TronGrid transaction response')
     for (const row of payload.data) {
       const trade = options.parse(row, options.wallet.receive_wallet)
-      if (trade && await insertTrade(options.pool, options.wallet, options.coin, trade, options.now())) inserted++
+      if (trade && await insertTrade(options.pool, options.wallet, options.coin, trade, options.now(), options.logger)) inserted++
     }
     const links = objectValue(objectValue(payload.meta)?.links)
     const rawNext = links?.next, next = validatedNext(rawNext, options.path, options.nextParams)
@@ -170,26 +173,31 @@ export async function syncEnergyWalletTrades(options: {
       const report = (source: string, error: unknown) => logger.error(
         `Energy wallet ${source} poll failed for wallet ${wallet.rid}: ${error instanceof Error ? error.message : 'provider error'}`,
       )
+      const timedSource = async (source: string, run: () => Promise<number>) => {
+        const started = Date.now()
+        try {
+          const count = await run()
+          if (count) logger.info?.(`Energy wallet source=${source} wallet=${wallet.rid} inserted=${count} elapsed_ms=${Date.now() - started}`)
+          return count
+        } catch (error) { report(source, error); return 0 }
+      }
+      const sources: Array<Promise<number>> = []
       if (scanKeys.length && shouldContinue()) {
-        try { inserted += await syncTronScanTrx({ pool, request, wallet, key: scanKeys[Math.floor(Math.random() * scanKeys.length)], start: trxStart, end: String(now().getTime()), now }) }
-        catch (error) { report('TronScan TRX', error) }
+        sources.push(timedSource('TronScan TRX', () => syncTronScanTrx({ pool, request, wallet, key: scanKeys[Math.floor(Math.random() * scanKeys.length)], start: trxStart, end: String(now().getTime()), now, logger })))
       }
       if (gridKeys.length && shouldContinue()) {
         const trxPath = `/v1/accounts/${encodeURIComponent(wallet.receive_wallet)}/transactions`
         const trxUrl = apiUrl(wallet.receive_wallet, 'transactions')
-        for (const [key, value] of Object.entries({ only_to: 'true', only_confirmed: 'true', limit: String(PAGE_SIZE), min_timestamp: trxStart, search_internal: 'false' })) trxUrl.searchParams.set(key, value)
-        try {
-          inserted += await syncTronGridPages({ pool, request, wallet, key: gridKeys[Math.floor(Math.random() * gridKeys.length)], initial: trxUrl, path: trxPath, nextParams: { only_to: 'true', only_confirmed: 'true', limit: String(PAGE_SIZE), min_timestamp: trxStart, search_internal: 'false' }, coin: 'trx', parse: tronGridTrx, now })
-        } catch (error) { report('TronGrid TRX', error) }
-        if (shouldContinue()) {
-          const usdtPath = `/v1/accounts/${encodeURIComponent(wallet.receive_wallet)}/transactions/trc20`
-          const usdtUrl = apiUrl(wallet.receive_wallet, 'transactions/trc20')
-          for (const [key, value] of Object.entries({ only_to: 'true', limit: String(PAGE_SIZE), min_timestamp: usdtStart, contract_address: USDT_CONTRACT })) usdtUrl.searchParams.set(key, value)
-          try {
-            inserted += await syncTronGridPages({ pool, request, wallet, key: gridKeys[Math.floor(Math.random() * gridKeys.length)], initial: usdtUrl, path: usdtPath, nextParams: { only_to: 'true', limit: String(PAGE_SIZE), min_timestamp: usdtStart, contract_address: USDT_CONTRACT }, coin: 'usdt', parse: tronGridUsdt, now })
-          } catch (error) { report('TronGrid USDT', error) }
-        }
+        const trxParams = { only_to: 'true', only_confirmed: 'true', limit: String(PAGE_SIZE), min_timestamp: trxStart, search_internal: 'false' }
+        for (const [key, value] of Object.entries(trxParams)) trxUrl.searchParams.set(key, value)
+        sources.push(timedSource('TronGrid TRX', () => syncTronGridPages({ pool, request, wallet, key: gridKeys[Math.floor(Math.random() * gridKeys.length)], initial: trxUrl, path: trxPath, nextParams: trxParams, coin: 'trx', parse: tronGridTrx, now, logger })))
+        const usdtPath = `/v1/accounts/${encodeURIComponent(wallet.receive_wallet)}/transactions/trc20`
+        const usdtUrl = apiUrl(wallet.receive_wallet, 'transactions/trc20')
+        const usdtParams = { only_to: 'true', only_confirmed: 'true', limit: String(PAGE_SIZE), min_timestamp: usdtStart, contract_address: USDT_CONTRACT }
+        for (const [key, value] of Object.entries(usdtParams)) usdtUrl.searchParams.set(key, value)
+        sources.push(timedSource('TronGrid USDT', () => syncTronGridPages({ pool, request, wallet, key: gridKeys[Math.floor(Math.random() * gridKeys.length)], initial: usdtUrl, path: usdtPath, nextParams: usdtParams, coin: 'usdt', parse: tronGridUsdt, now, logger })))
       }
+      inserted += (await Promise.all(sources)).reduce((sum, count) => sum + count, 0)
     }
   }))
   return { wallets: wallets.rows.length, inserted, skipped: false }
