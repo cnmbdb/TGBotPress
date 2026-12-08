@@ -50,15 +50,15 @@ test('energy wallet polls all three legacy feeds and inserts exact, idempotent T
     assert.equal(init?.redirect, 'error')
     assert.ok(init?.signal)
     if (url.hostname === 'apilist.tronscanapi.com') {
-      assert.equal(url.pathname, '/api/new/transfer')
-      assert.equal(url.searchParams.get('toAddress'), wallet)
-      assert.equal(url.searchParams.get('tokens'), '_')
-      return response({ total: 1, data: [{
-        transactionHash: hash('a'), transferFromAddress: wallet, timestamp: 1_798_000_000_000,
-        amount: '2500000', contractRet: 'SUCCESS', tokenInfo: { tokenId: '_', tokenAbbr: 'trx' },
+      assert.equal(url.pathname, '/api/transfer/trx')
+      assert.equal(url.searchParams.get('address'), wallet)
+      return response({ code: 200, data: [{
+        hash: hash('a'), from: wallet, to: wallet, block_timestamp: 1_798_000_000_000,
+        amount: '2500000', confirmed: 1, revert: 0, contract_ret: 'SUCCESS', contract_type: 'TransferContract', symbol: 'trx', decimals: 6,
       }] })
     }
     if (url.pathname.endsWith('/transactions/trc20')) {
+      assert.equal(url.searchParams.get('only_confirmed'), 'true')
       assert.equal(url.searchParams.get('contract_address'), 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t')
       if (url.searchParams.has('fingerprint')) return response({ data: [{
         transaction_id: hash('d'), from: wallet, to: wallet, value: '1234567',
@@ -72,11 +72,11 @@ test('energy wallet polls all three legacy feeds and inserts exact, idempotent T
     assert.equal(url.pathname.endsWith('/transactions'), true)
     assert.equal(url.searchParams.get('only_confirmed'), 'true')
     return response({ data: [{
-      txID: hash('a'), raw_data: { timestamp: 1_798_000_000_001, contract: [{
-        type: 'TransferContract', parameter: { value: { owner_address: walletHex, to_address: walletHex, amount: '150000' } },
+      txID: hash('a'), ret: [{ contractRet: 'SUCCESS' }], raw_data: { timestamp: 1_798_000_000_001, contract: [{
+        type: 'TransferContract', parameter: { value: { owner_address: walletHex, to_address: walletHex, amount: '2500000' } },
       }] },
     }, {
-      txID: hash('b'), raw_data: { timestamp: 1_798_000_000_001, contract: [{
+      txID: hash('b'), ret: [{ contractRet: 'SUCCESS' }], raw_data: { timestamp: 1_798_000_000_001, contract: [{
         type: 'TransferContract', parameter: { value: { owner_address: walletHex, to_address: walletHex, amount: '150000' } },
       }] },
     }] })
@@ -116,3 +116,42 @@ test('energy wallet TRX poll rejects an untrusted TronGrid pagination host witho
   assert.ok(errors.some(message => message.includes('invalid TronGrid pagination URL')))
 })
 
+
+test('confirmed sources run concurrently; slow or failed source cannot delay discovery by another', async () => {
+  let releaseScan!: () => void, gridInserted!: () => void
+  const scanBlocked = new Promise<void>(resolve => { releaseScan = resolve })
+  const discovered = new Promise<void>(resolve => { gridInserted = resolve })
+  const seen: string[] = []
+  const pool = { query: async (sql: string, values: unknown[] = []) => {
+    if (sql.includes('FROM t_energy_platform_bot w')) return { rows: [{ rid: 1, receive_wallet: wallet, get_tx_time: null, latest_trx_timestamp: '0', latest_usdt_timestamp: '0' }] }
+    if (sql.includes('FROM t_sys_config')) return { rows: [{config_val: JSON.stringify({keys: 'fixture'})}] }
+    if (sql.startsWith('INSERT INTO t_energy_wallet_trade_list')) { seen.push(String(values[0])); gridInserted(); return {rows: [],rowCount: 1} }
+    throw new Error('unexpected SQL')
+  } }
+  const request = async (input: string | URL) => {
+    const url = new URL(String(input))
+    if (url.hostname === 'apilist.tronscanapi.com') { await scanBlocked; throw new Error('provider unavailable') }
+    if (url.pathname.endsWith('/transactions/trc20')) return response({data: []})
+    assert.equal(url.searchParams.get('only_confirmed'), 'true')
+    return response({data: [{txID: hash('c'), ret: [{contractRet: 'SUCCESS'}], raw_data: {timestamp: 1798000000000, contract: [{type: 'TransferContract', parameter: {value: {owner_address: walletHex, to_address: walletHex, amount: '1000000'}}}]}}]})
+  }
+  const pending = syncEnergyWalletTrades({pool: pool as never, request, enabled: true, logger: {error() {}}})
+  try { await Promise.race([discovered, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('TRX discovery waited for slow provider')), 1000))]) }
+  finally { releaseScan() }
+  assert.equal((await pending).inserted, 1)
+  assert.deepEqual(seen, [hash('c')])
+})
+
+test('TronGrid rejects failed or missing transaction execution results', async () => {
+  const inserted: string[] = []
+  const pool = { query: async (sql: string, values: unknown[] = []) => {
+    if (sql.includes('FROM t_energy_platform_bot w')) return {rows: [{rid: 1, receive_wallet: wallet, get_tx_time: null, latest_trx_timestamp: '0', latest_usdt_timestamp: '0'}]}
+    if (sql.includes('FROM t_sys_config')) return {rows: values[0] === 'trongrid_api_keys' ? [{config_val: JSON.stringify({keys: 'fixture'})}] : []}
+    if (sql.startsWith('INSERT INTO t_energy_wallet_trade_list')) {inserted.push(String(values[0])); return {rows: [], rowCount: 1}}
+    throw new Error('unexpected SQL')
+  } }
+  const transfer = (digit: string, result: unknown) => ({txID: hash(digit), ...(result ? {ret: [result]} : {}), raw_data: {timestamp: 1798000000000, contract: [{type: 'TransferContract', parameter: {value: {owner_address: walletHex, to_address: walletHex, amount: '1000000'}}}]}})
+  const request = async (input: string | URL) => new URL(String(input)).pathname.endsWith('/transactions/trc20') ? response({data: []}) : response({data: [transfer('a', {contractRet: 'REVERT'}), transfer('b', null), transfer('c', {contractRet: 'SUCCESS'})]})
+  await syncEnergyWalletTrades({pool: pool as never, request, enabled: true, logger: {error() {}}})
+  assert.deepEqual(inserted, [hash('c')])
+})

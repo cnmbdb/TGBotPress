@@ -78,10 +78,10 @@ function parseBlock(payload: Json, expectedNumber?: number): Block {
   return { number, id: id.toLowerCase(), timestamp, transactions: Array.isArray(payload.transactions) ? payload.transactions : [] }
 }
 async function currentBlock(request: Fetcher, key: string) {
-  return parseBlock(await requestJson(request, key, '/wallet/getnowblock', {}))
+  return parseBlock(await requestJson(request, key, '/walletsolidity/getnowblock', {}))
 }
 async function numberedBlock(request: Fetcher, key: string, number: number) {
-  return parseBlock(await requestJson(request, key, '/wallet/getblockbynum', { num: number }), number)
+  return parseBlock(await requestJson(request, key, '/walletsolidity/getblockbynum', { num: number }), number)
 }
 async function insertEnergyTrade(client: PoolClient, txHash: string, from: string, to: string, coin: 'trx' | 'usdt', amount: string, timestamp: number, now: Date) {
   const result = await client.query(

@@ -3,9 +3,10 @@ import { db } from './db.server'
 import { placeOrder, type Platform } from './ai-energy-order-worker.server'
 
 type Database = Pick<Pool, 'query' | 'connect'>
-type Logger = Pick<Console, 'error'>
+type Logger = Pick<Console, 'error'> & Partial<Pick<Console, 'info'>>
 type Trade = {
   rid: number
+  detected_age_ms: string | null
   transferfrom_address: string
   amount: string
   poll_group: string
@@ -29,7 +30,7 @@ async function claim(pool: Database, shouldContinue: () => boolean): Promise<Tra
   try {
     await client.query('BEGIN')
     const result = await client.query<Trade>(
-      "SELECT a.rid,a.transferfrom_address,a.amount::text,b.poll_group,b.status AS bot_status,b.bot_rid,b.rid AS energy_platform_bot_rid,b.agent_tg_uid::text FROM t_energy_wallet_trade_list a JOIN t_energy_platform_bot b ON a.transferto_address=b.receive_wallet WHERE a.process_status=1 AND lower(a.coin_name)='trx' ORDER BY a.rid LIMIT 1 FOR UPDATE OF a SKIP LOCKED",
+      "SELECT a.rid,(extract(epoch from (now()::timestamp - a.get_time))*1000)::bigint::text AS detected_age_ms,a.transferfrom_address,a.amount::text,b.poll_group,b.status AS bot_status,b.bot_rid,b.rid AS energy_platform_bot_rid,b.agent_tg_uid::text FROM t_energy_wallet_trade_list a JOIN t_energy_platform_bot b ON a.transferto_address=b.receive_wallet WHERE a.process_status=1 AND lower(a.coin_name)='trx' ORDER BY a.rid LIMIT 1 FOR UPDATE OF a SKIP LOCKED",
     )
     const row = result.rows[0]
     if (!row) { await client.query('ROLLBACK'); return null }
@@ -79,6 +80,7 @@ async function finish(pool: Database, row: Trade, platform: PlatformRow, order: 
 }
 
 async function processOne(pool: Database, fetcher: typeof fetch, row: Trade, shouldContinue: () => boolean, logger: Logger, now: () => number) {
+  const processingStarted = Date.now()
   if (row.bot_status === 1) { await setTrade(pool, row.rid, 6, '能量钱包未启用'); return 'failed' as const }
   const pkgResult = await pool.query<Package>(
     'SELECT rid,energy_amount,energy_day,agent_trx_price::text FROM t_energy_platform_package WHERE bot_rid=$1 AND trx_price=$2::numeric ORDER BY rid LIMIT 1',
@@ -97,6 +99,7 @@ async function processOne(pool: Database, fetcher: typeof fetch, row: Trade, sho
   for (const platform of platforms.rows) {
     if (!shouldContinue()) { await setTrade(pool, row.rid, 1, 'TanStack worker 停止；订单可安全重试'); return 'failed' as const }
     let result
+    const supplierStarted = Date.now()
     try {
       result = await placeOrder(fetcher, { energy_amount: pkg.energy_amount, energy_day: pkg.energy_day, wallet_addr: row.transferfrom_address }, platform, now)
     } catch {
@@ -107,6 +110,7 @@ async function processOne(pool: Database, fetcher: typeof fetch, row: Trade, sho
     if (result.kind === 'rejected') { errors.push(platform.rid); continue }
     try {
       const debitIssue = await finish(pool, row, platform, result.value, pkg, agent.fee)
+      logger.info?.(`Energy TRX trade=${row.rid} supplier_ms=${Date.now() - supplierStarted} detected_to_finish_ms=${row.detected_age_ms ? Math.max(0, Number(row.detected_age_ms) + Date.now() - processingStarted) : 'unknown'}`)
       if (debitIssue) logger.error('energy trade provider succeeded but agent debit needs manual reconciliation for trade ' + row.rid)
       return 'succeeded' as const
     } catch {

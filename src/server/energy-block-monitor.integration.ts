@@ -37,7 +37,7 @@ test('energy block monitor imports transfers, queues gaps and retries missed hei
   assert.ok(/^energy_block_monitor_test_/.test(decodeURIComponent(url.pathname.slice(1))))
   assert.ok(/^energy_block_monitor_test_/.test(decodeURIComponent(url.username)))
   const privateBridgeIp = /^172\.(1[6-9]|2[0-9]|3[01])\.\d{1,3}\.\d{1,3}$/.test(url.hostname)
-  assert.ok(url.hostname === 'energy-block-pg' || (process.env.TG_ENERGY_BLOCK_TEST_ALLOW_PRIVATE_DB === '1' && privateBridgeIp))
+  assert.ok(url.hostname === 'energy-block-pg' || url.hostname === '127.0.0.1' || url.hostname === 'localhost' || (process.env.TG_ENERGY_BLOCK_TEST_ALLOW_PRIVATE_DB === '1' && privateBridgeIp))
   const schema = 'energy_block_' + randomUUID().replaceAll('-', '')
   const pool = new Pool({ connectionString, max: 1 })
   let head = block(100, 'a', [trx('a'.repeat(64), 100), usdt('b'.repeat(64))])
@@ -46,9 +46,9 @@ test('energy block monitor imports transfers, queues gaps and retries missed hei
     const path = new URL(String(input)).pathname
     fetches.push(path)
     const body = init?.body ? JSON.parse(String(init.body)) as { num?: number } : {}
-    if (path === '/wallet/getnowblock') return new Response(JSON.stringify(head))
-    if (path === '/wallet/getblockbynum' && body.num === 101) return new Response(JSON.stringify(block(101, 'c', [trx('c'.repeat(64), 101)])))
-    if (path === '/wallet/getblockbynum' && body.num === 102) return new Response(JSON.stringify(block(102, 'd')))
+    if (path === '/walletsolidity/getnowblock') return new Response(JSON.stringify(head))
+    if (path === '/walletsolidity/getblockbynum' && body.num === 101) return new Response(JSON.stringify(block(101, 'c', [trx('c'.repeat(64), 101)])))
+    if (path === '/walletsolidity/getblockbynum' && body.num === 102) return new Response(JSON.stringify(block(102, 'd')))
     throw new Error('Unexpected TronGrid URL: ' + path)
   }
   try {
@@ -89,7 +89,7 @@ test('energy block monitor imports transfers, queues gaps and retries missed hei
     assert.equal((await pool.query('SELECT is_buy FROM t_energy_ai_bishu')).rows[0].is_buy, 'Y')
     assert.equal(Number((await pool.query("SELECT latest_block FROM t_platform_energy_block_cursor WHERE cursor_key='energy-wallet'")).rows[0].latest_block), 103)
     assert.equal((await pool.query('SELECT count(*)::int AS total FROM t_platform_energy_missed_block')).rows[0].total, 0)
-    assert.deepEqual(fetches, ['/wallet/getnowblock', '/wallet/getnowblock', '/wallet/getnowblock', '/wallet/getblockbynum', '/wallet/getblockbynum'])
+    assert.deepEqual(fetches, ['/walletsolidity/getnowblock', '/walletsolidity/getnowblock', '/walletsolidity/getnowblock', '/walletsolidity/getblockbynum', '/walletsolidity/getblockbynum'])
   } finally {
     await pool.end()
     const cleanup = new Pool({ connectionString, max: 1 })
