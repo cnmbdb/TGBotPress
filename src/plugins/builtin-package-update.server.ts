@@ -42,29 +42,57 @@ export async function loadedBuiltinPluginVersion(pluginId: string) {
   }
 }
 
+export function builtinPluginUpdateFailure(error: unknown) {
+  const exact = error instanceof Error ? error.message : ''
+  const system = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+  if (system === 'EACCES' || system === 'EPERM' || system === 'EROFS' || /^plugin_update_npm_storage$/.test(exact)) {
+    return { code: 'plugin_update_storage', message: '插件更新目录或 npm 缓存不可写，请检查服务存储权限' }
+  }
+  if (/^plugin_update_(metadata|tarball)_(http_[1-5]\d{2}|network|not_json)$/.test(exact)) {
+    return { code: exact, message: '暂时无法从 npm 获取插件，请稍后重试' }
+  }
+  if (/^plugin_update_(metadata_invalid|tarball_origin_invalid|package_too_large|integrity_mismatch|package_identity_mismatch|export_identity_mismatch|host_range_invalid|host_incompatible)$/.test(exact)) {
+    return { code: exact, message: '插件包未通过完整性或兼容性校验，当前版本未更改' }
+  }
+  if (exact === 'plugin_update_npm_install') {
+    return { code: exact, message: 'npm 安装插件依赖失败，当前版本未更改' }
+  }
+  return { code: 'plugin_update_failed', message: '插件更新准备失败，当前版本未更改' }
+}
+
 export async function installBuiltinNpmPackageUpdate(pluginId: string, version: string) {
   if (!pluginCatalog.some(plugin => plugin.id === pluginId)) throw new Error('plugin_update_id_invalid')
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/u.test(version)) throw new Error('plugin_update_version_invalid')
   const packageName = `@tgbotpress/plugin-${pluginId}`
-  const metadataResponse = await fetch(`${registry}/${packageName.replace('/', '%2f')}/${encodeURIComponent(version)}`, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15_000) })
+  const metadataResponse = await fetch(`${registry}/${packageName.replace('/', '%2f')}/${encodeURIComponent(version)}`, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15_000) }).catch(() => { throw new Error('plugin_update_metadata_network') })
   if (!metadataResponse.ok) throw new Error(`plugin_update_metadata_http_${metadataResponse.status}`)
-  const metadata = await metadataResponse.json() as { name?: unknown; version?: unknown; dist?: { tarball?: unknown; integrity?: unknown } }
+  const metadata = await metadataResponse.json().catch(() => { throw new Error('plugin_update_metadata_not_json') }) as { name?: unknown; version?: unknown; dist?: { tarball?: unknown; integrity?: unknown } }
   if (metadata.name !== packageName || metadata.version !== version || typeof metadata.dist?.integrity !== 'string' || !metadata.dist.integrity.startsWith('sha512-')) throw new Error('plugin_update_metadata_invalid')
   const tarball = new URL(String(metadata.dist.tarball))
   if (tarball.protocol !== 'https:' || tarball.hostname !== 'registry.npmjs.org' || tarball.port || tarball.username || tarball.password) throw new Error('plugin_update_tarball_origin_invalid')
-  const response = await fetch(tarball, { headers: { Accept: 'application/octet-stream' }, redirect: 'error', signal: AbortSignal.timeout(30_000) })
+  const response = await fetch(tarball, { headers: { Accept: 'application/octet-stream' }, redirect: 'error', signal: AbortSignal.timeout(30_000) }).catch(() => { throw new Error('plugin_update_tarball_network') })
   if (!response.ok) throw new Error(`plugin_update_tarball_http_${response.status}`)
   const bytes = new Uint8Array(await response.arrayBuffer())
   if (bytes.byteLength > maxPackageBytes) throw new Error('plugin_update_package_too_large')
-  const actualIntegrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`
+  const digest = createHash('sha512').update(bytes).digest()
+  const actualIntegrity = `sha512-${digest.toString('base64')}`
   if (actualIntegrity !== metadata.dist.integrity) throw new Error('plugin_update_integrity_mismatch')
-  const versionDir = join(root(), pluginId, `${version.replaceAll('.', '_')}-${actualIntegrity.slice(7, 23)}`)
+  const versionDir = join(root(), pluginId, `${version.replaceAll('.', '_')}-${digest.toString('hex').slice(0, 24)}`)
   await mkdir(versionDir, { recursive: true })
   const archivePath = join(versionDir, 'package.tgz')
   await writeFile(archivePath, bytes)
   // Keep npm in the host app root: production NODE_OPTIONS may preload host
   // dependencies such as reflect-metadata, which are unavailable in the empty staging dir.
-  await execFileAsync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--prefix', versionDir, archivePath], { cwd: process.cwd() })
+  try {
+    // Use bounded staging and a writable cache on the plugin volume, not the container user's default home.
+    const cacheDir = join(root(), '.npm-cache')
+    await execFileAsync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--cache', cacheDir, '--prefix', versionDir, archivePath], { cwd: process.cwd(), timeout: 90_000 })
+  } catch (error) {
+    const detail = error && typeof error === 'object' && 'stderr' in error ? String(error.stderr) : ''
+    if (/\b(?:EACCES|EPERM|EROFS)\b/.test(detail)) throw new Error('plugin_update_npm_storage')
+    if (error && typeof error === 'object' && 'code' in error && ['EACCES','EPERM','EROFS'].includes(String(error.code))) throw error
+    throw new Error('plugin_update_npm_install')
+  }
   const packageRoot = join(versionDir, 'node_modules', ...packageName.split('/'))
   const packageJson = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8')) as { name?: unknown; version?: unknown }
   if (packageJson.name !== packageName || packageJson.version !== version) throw new Error('plugin_update_package_identity_mismatch')

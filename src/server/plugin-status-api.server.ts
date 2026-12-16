@@ -8,7 +8,7 @@ import { enqueuePluginConfigRefresh } from '../plugins/plugin-config-links.serve
 import { pluginInstallRecords, recordBuiltinPluginInstall, recordPluginInstallFailure } from '../plugins/install-records.server'
 import { trustedPackageForPlugin } from '../plugins/install-policy.server'
 import { installRemotePlugin } from '../plugins/remote-install.server'
-import { canRequestBuiltinPluginRuntimeReload, installBuiltinNpmPackageUpdate, loadedBuiltinPluginVersion, requestBuiltinPluginRuntimeReload } from '../plugins/builtin-package-update.server'
+import { builtinPluginUpdateFailure, canRequestBuiltinPluginRuntimeReload, installBuiltinNpmPackageUpdate, loadedBuiltinPluginVersion, requestBuiltinPluginRuntimeReload } from '../plugins/builtin-package-update.server'
 
 const headers = { 'Cache-Control': 'no-store' }
 let statusCache: { userId: string; expiresAt: number; payload: { plugins: unknown[] } } | null = null
@@ -62,7 +62,11 @@ export function pluginStatusApi(request: Request) {
           }, 2_000)
           return Response.json({ ok: true, currentVersion, latestVersion, runtimeReloadScheduled: true, message: '插件包已暂存，Web/Worker 将在原容器内短暂重启加载新版本；切换期间接口可能短暂不可用，不会创建新的 Railway 部署' }, { status: 202, headers })
         } catch (error) {
-          return Response.json({ message: error instanceof Error ? error.message : '插件运行时更新失败' }, { status: 502, headers })
+          const failure = builtinPluginUpdateFailure(error)
+          console.warn('Builtin plugin update staging failed', { plugin: plugin.id, version: latestVersion, code: failure.code })
+          // A failed update is an application error, not a gateway failure. A 502
+          // may be replaced by the edge's HTML page and hide this diagnosis.
+          return Response.json(failure, { status: 424, headers })
         }
       }
       try {

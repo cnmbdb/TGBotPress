@@ -9,4 +9,4 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { api, ApiError } from '@/lib/api'
 import { createGroupsPage } from '@tgbotpress/plugin-groups/groups-page'
 const Groups = createGroupsPage({ AdminShell, Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, api, ApiError })
-export const Route = createFileRoute('/console/groups')({ component: Groups })
+export const Route = createFileRoute('/console/groups')({ ssr: false, component: Groups })
