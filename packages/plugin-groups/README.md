@@ -1,0 +1,28 @@
+# TGBotPress 群组管理
+
+`@tgbotpress/plugin-groups` 是 [TGBotPress](https://github.com/cnmbdb/TGBotPress) 的内置 Telegram 群组管理插件。它提供群管中心、群组和用户列表、充值订单及交易视图，以及群消息管理相关任务。它不是可以单独运行的 Telegram 机器人。
+
+## 开始使用
+
+- **现有 TGBotPress 后台**：到「插件管理」找到「群组管理」。如果显示可更新，使用该卡片的更新按钮。安装 npm 包本身不会修改线上实例，也不会替代宿主的菜单、路由和权限配置。
+- **开发宿主或集成测试**：在项目目录安装正式版：
+
+  ```sh
+  npm install @tgbotpress/plugin-groups
+  ```
+
+  需要 Node.js 22+、TGBotPress 1.x 兼容宿主，以及本包 `peerDependencies` 声明的 SDK 和前端依赖。包入口导出插件清单，另提供群组、用户、审核与任务等入口；由宿主提供数据库、会话认证和权限。独立安装不会自动注册后台页面或任务。
+
+## 识别机器人已经加入的群
+
+1. 进入「群组用户 → 群组列表 → 识别已有群组」。
+2. 选择已经加入目标群的机器人，输入群组的负数 ID（例如 `-1001234567890`）。公开群也可以输入 `@群组用户名` 或公开 `https://t.me/...` 链接；私有邀请链接不可用于补录。
+3. 点击「验证并收录」。系统向 Telegram 验证机器人仍是群成员，再新增或刷新记录。整个过程不会往群里发消息，也不用让机器人退群重加。
+
+此操作限超级管理员，宿主还须启用 Telegram 操作。Telegram Bot API 不会返回机器人已加入的所有群，不能一次批量拉取历史群列表。如果更新后仍没有补录入口，请确认宿主前端包含新版群组页面。
+
+## 开发与反馈
+
+- [群组管理插件开发分支](https://github.com/cnmbdb/TGBotPress/tree/plugin/groups)
+- [TGBotPress 插件开发文档](https://github.com/cnmbdb/TGBotPress/blob/main/docs/plugin-development.md)
+- [反馈问题](https://github.com/cnmbdb/TGBotPress/issues)：建议附上插件版本、宿主版本和复现步骤，不要提交机器人 Token、私有群链接、验证码或用户隐私数据。
