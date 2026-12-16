@@ -11,9 +11,16 @@ function createGroupsPage(host) {
       window.location.assign("/console/home");
     } });
     const [draft, setDraft] = useState(""), [search, setSearch] = useState(""), [botRid, setBotRid] = useState("all"), [page, setPage] = useState(1), [pageSize, setPageSize] = useState(15), [action, setAction] = useState(null), [selected, setSelected] = useState(null), [message, setMessage] = useState(""), [feedback, setFeedback] = useState("");
+    const [importBot, setImportBot] = useState(""), [importChat, setImportChat] = useState("");
     const options = useQuery({ queryKey: ["groups", "options"], queryFn: () => api("/api/groups?action=options"), enabled: !!me.data, retry: false });
     const data = useQuery({ queryKey: ["groups", page, pageSize, search, botRid], queryFn: () => api(`/api/groups?${new URLSearchParams({ page: String(page), pageSize: String(pageSize), search, botRid })}`), enabled: !!me.data, retry: false });
-    const mutation = useMutation({ mutationFn: () => api("/api/groups", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, rid: selected?.rid, ...action === "sendmessage" ? { message } : {} }) }), onSuccess: async (result) => {
+    const mutation = useMutation({ mutationFn: () => api("/api/groups", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(action === "import" ? { action, botRid: Number(importBot), chat: importChat.trim() } : { action, rid: selected?.rid, ...action === "sendmessage" ? { message } : {} }) }), onSuccess: async (result) => {
+      if (action === "import") {
+        setBotRid(importBot);
+        setDraft("");
+        setSearch("");
+        setPage(1);
+      }
       setAction(null);
       setSelected(null);
       setMessage("");
@@ -49,8 +56,8 @@ function createGroupsPage(host) {
           }, children: [
             /* @__PURE__ */ jsxs("div", { className: "relative min-w-0 flex-1", children: [
               /* @__PURE__ */ jsx(Search, { className: "absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" }),
-              /* @__PURE__ */ jsx(Input, { value: draft, onChange: (e) => setDraft(e.target.value), maxLength: 200, placeholder: "\u641C\u7D22\u7FA4\u7EC4\u7528\u6237\u540D", className: "h-9 pl-8 text-xs" }),
-              /* @__PURE__ */ jsx("span", { className: "sr-only", children: "\u652F\u6301 @\u7528\u6237\u540D \u6216 t.me \u94FE\u63A5" })
+              /* @__PURE__ */ jsx(Input, { value: draft, onChange: (e) => setDraft(e.target.value), maxLength: 200, placeholder: "\u641C\u7D22\u7FA4\u540D\u3001\u7528\u6237\u540D\u6216 ID", className: "h-9 pl-8 text-xs" }),
+              /* @__PURE__ */ jsx("span", { className: "sr-only", children: "\u652F\u6301\u7FA4\u540D\u3001\u7FA4 ID\u3001@\u7528\u6237\u540D\u6216\u516C\u5F00 t.me \u94FE\u63A5" })
             ] }),
             /* @__PURE__ */ jsx(Button, { size: "sm", className: "h-9", children: "\u641C\u7D22" })
           ] }),
@@ -64,6 +71,12 @@ function createGroupsPage(host) {
               options.data?.bots.map((bot) => /* @__PURE__ */ jsx(SelectItem, { value: String(bot.rid), className: "text-xs", children: bot.bot_firstname || bot.bot_username || `\u673A\u5668\u4EBA #${bot.rid}` }, bot.rid))
             ] })
           ] }),
+          permissions?.import && /* @__PURE__ */ jsx(Button, { size: "sm", variant: "outline", className: "h-9", disabled: !telegramEnabled, onClick: () => {
+            mutation.reset();
+            setImportBot(botRid === "all" ? "" : botRid);
+            setImportChat("");
+            setAction("import");
+          }, children: "\u8BC6\u522B\u5DF2\u6709\u7FA4\u7EC4" }),
           /* @__PURE__ */ jsx(Button, { variant: "outline", size: "icon", className: "size-9", "aria-label": "\u5237\u65B0", disabled: data.isFetching, onClick: () => data.refetch(), children: /* @__PURE__ */ jsx(RefreshCw, { className: `size-3.5 ${data.isFetching ? "animate-spin" : ""}` }) })
         ] }),
         /* @__PURE__ */ jsxs("section", { className: "overflow-hidden rounded-xl bg-card", children: [
@@ -204,18 +217,26 @@ function createGroupsPage(host) {
       /* @__PURE__ */ jsx(Dialog, { open: !!action, onOpenChange: (open) => {
         if (!open) close();
       }, children: /* @__PURE__ */ jsxs(DialogContent, { "aria-describedby": void 0, className: "max-w-md gap-4", children: [
-        /* @__PURE__ */ jsx(DialogHeader, { children: /* @__PURE__ */ jsx(DialogTitle, { className: "text-base", children: action === "sendmessage" ? "\u53D1\u9001\u6D88\u606F" : "\u5220\u9664\u7FA4\u7EC4" }) }),
+        /* @__PURE__ */ jsx(DialogHeader, { children: /* @__PURE__ */ jsx(DialogTitle, { className: "text-base", children: action === "import" ? "\u8BC6\u522B\u5DF2\u6709\u7FA4\u7EC4" : action === "sendmessage" ? "\u53D1\u9001\u6D88\u606F" : "\u5220\u9664\u7FA4\u7EC4" }) }),
         selected && /* @__PURE__ */ jsxs("div", { className: "rounded-lg bg-muted px-3 py-2 text-xs", children: [
           selected.tg_groupnickname || selected.tg_groupusername || selected.tg_groupid,
           " \xB7 ",
           selected.bot_firstname || selected.bot_username || `\u673A\u5668\u4EBA #${selected.bot_rid}`
+        ] }),
+        action === "import" && /* @__PURE__ */ jsxs("div", { className: "space-y-3", children: [
+          /* @__PURE__ */ jsx("p", { className: "text-xs text-muted-foreground", children: "\u673A\u5668\u4EBA\u4E0D\u5FC5\u9000\u7FA4\u91CD\u52A0\u3002\u8BF7\u9009\u62E9\u673A\u5668\u4EBA\uFF0C\u518D\u8F93\u5165\u7FA4\u7EC4 ID\u3002\u516C\u5F00\u7FA4\u4E5F\u53EF\u4EE5\u7528 @\u7528\u6237\u540D\u6216\u516C\u5F00\u94FE\u63A5\u3002" }),
+          /* @__PURE__ */ jsxs(Select, { value: importBot, onValueChange: setImportBot, children: [
+            /* @__PURE__ */ jsx(SelectTrigger, { "aria-label": "\u9009\u62E9\u673A\u5668\u4EBA", children: /* @__PURE__ */ jsx(SelectValue, { placeholder: "\u9009\u62E9\u673A\u5668\u4EBA" }) }),
+            /* @__PURE__ */ jsx(SelectContent, { children: options.data?.bots.map((bot) => /* @__PURE__ */ jsx(SelectItem, { value: String(bot.rid), children: bot.bot_firstname || bot.bot_username || `\u673A\u5668\u4EBA #${bot.rid}` }, bot.rid)) })
+          ] }),
+          /* @__PURE__ */ jsx(Input, { "aria-label": "\u7FA4\u7EC4 ID \u6216\u516C\u5F00\u7528\u6237\u540D", value: importChat, onChange: (event) => setImportChat(event.target.value), maxLength: 120, placeholder: "-100\u2026 \u6216 @\u7FA4\u7EC4\u7528\u6237\u540D" })
         ] }),
         action === "sendmessage" && /* @__PURE__ */ jsx(Textarea, { rows: 5, maxLength: 4096, value: message, onChange: (e) => setMessage(e.target.value), placeholder: "\u8F93\u5165\u6D88\u606F\u5185\u5BB9\uFF0C\u652F\u6301 Telegram HTML", className: "text-xs" }),
         action === "delete" && /* @__PURE__ */ jsx("p", { className: "text-xs text-muted-foreground", children: "\u5220\u9664\u7FA4\u7EC4\u8BB0\u5F55\u540E\u65E0\u6CD5\u4ECE\u6B64\u5217\u8868\u6062\u590D\u3002" }),
         mutation.error && /* @__PURE__ */ jsx("p", { role: "alert", className: "text-xs text-destructive", children: mutation.error.message }),
         /* @__PURE__ */ jsxs(DialogFooter, { children: [
           /* @__PURE__ */ jsx(Button, { size: "sm", variant: "outline", disabled: mutation.isPending, onClick: close, children: "\u53D6\u6D88" }),
-          /* @__PURE__ */ jsx(Button, { size: "sm", variant: action === "delete" ? "destructive" : "default", disabled: mutation.isPending || action === "sendmessage" && !message.trim(), onClick: () => mutation.mutate(), children: mutation.isPending ? "\u5904\u7406\u4E2D" : action === "delete" ? "\u786E\u8BA4\u5220\u9664" : "\u53D1\u9001" })
+          /* @__PURE__ */ jsx(Button, { size: "sm", variant: action === "delete" ? "destructive" : "default", disabled: mutation.isPending || action === "sendmessage" && !message.trim() || action === "import" && (!importBot || !importChat.trim()), onClick: () => mutation.mutate(), children: mutation.isPending ? "\u5904\u7406\u4E2D" : action === "delete" ? "\u786E\u8BA4\u5220\u9664" : action === "import" ? "\u9A8C\u8BC1\u5E76\u6536\u5F55" : "\u53D1\u9001" })
         ] })
       ] }) }),
       /* @__PURE__ */ jsx(Dialog, { open: !!feedback, onOpenChange: (open) => {
