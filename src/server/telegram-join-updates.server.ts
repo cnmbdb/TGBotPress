@@ -252,7 +252,7 @@ async function welcome(pool: Database, fetcher: typeof fetch, botRid: number, to
   const safeUsername = user.username.replace(/[^a-z0-9_]/gi, '')
   let prefix = display ? `欢迎 ${escapeHtml(display)} 加入群组！\n` : safeUsername ? '欢迎新成员加入群组！\n' : ''
   if (safeUsername) prefix += `用户：@${safeUsername}\n`
-  const text = prefix + content
+  const text = prefix + content.replace(/\\r\\n|\\n|\\r|\r\n?/gu, '\n')
   const replyMarkup = await notificationMarkup(pool, botRid, keyreply.rid)
   const photo = String(keyreply.reply_photo || '').trim()
   if (photo) {
