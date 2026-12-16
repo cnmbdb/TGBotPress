@@ -1,0 +1,78 @@
+name: Publish Groups plugin from its branch
+
+on:
+  push:
+    branches: ['plugin/groups']
+    paths:
+      - 'packages/plugin-groups/**'
+      - 'src/server/group-import.test.mjs'
+      - '.github/workflows/publish-plugin-groups-branch.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-plugin-groups-branch
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/plugin/groups' && github.repository == 'cnmbdb/TGBotPress'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          scope: '@tgbotpress'
+      - run: npm ci --ignore-scripts
+      - name: Test group discovery
+        run: node --test src/server/group-import.test.mjs
+      - name: Version and pack the Groups plugin
+        id: pack
+        working-directory: packages/plugin-groups
+        run: |
+          set -euo pipefail
+          VERSION=$(node --input-type=module - <<'NODE'
+          import fs from 'node:fs'
+          import { manifest } from './src/index.js'
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
+          const base = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(pkg.version)
+          const run = process.env.GITHUB_RUN_NUMBER
+          if (!base || !run || !/^[1-9][0-9]*$/.test(run) || pkg.name !== '@tgbotpress/plugin-groups' || manifest.id !== 'groups' || pkg.version !== manifest.version) {
+            throw new Error('Invalid or mismatched Groups package/version')
+          }
+          const version = `${base[1]}.${base[2]}.${BigInt(base[3]) + 1n}-groups.${run}`
+          pkg.version = version
+          const entry = fs.readFileSync('src/index.js', 'utf8')
+          const previous = `id: 'groups', version: '${manifest.version}'`
+          if (entry.split(previous).length !== 2) throw new Error('Cannot safely update the Groups manifest')
+          fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n')
+          fs.writeFileSync('src/index.js', entry.replace(previous, `id: 'groups', version: '${version}'`))
+          console.log(version)
+          NODE
+          )
+          node --input-type=module -e 'import fs from "node:fs"; import { manifest } from "./src/index.js"; if (manifest.version !== JSON.parse(fs.readFileSync("package.json")).version) throw Error("Version mismatch")'
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tarball=$RUNNER_TEMP/tgbotpress-plugin-groups-$VERSION.tgz" >> "$GITHUB_OUTPUT"
+      - name: Publish the branch package to npm (groups-dev)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ steps.pack.outputs.version }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          status=$(curl --silent --show-error --retry 2 --max-time 15 --output /dev/null --write-out '%{http_code}' "https://registry.npmjs.org/@tgbotpress%2Fplugin-groups/$VERSION")
+          case "$status" in
+            200) echo "@tgbotpress/plugin-groups@$VERSION already exists; leaving the npm tags unchanged." ;;
+            404)
+              test -n "$NODE_AUTH_TOKEN" || { echo "Repository NPM_TOKEN is required for npm publishing." >&2; exit 1; }
+              npm publish "$TARBALL" --registry https://registry.npmjs.org --tag groups-dev --access public --ignore-scripts
+              ;;
+            *) echo "npm registry check failed: HTTP $status" >&2; exit 1 ;;
+          esac
