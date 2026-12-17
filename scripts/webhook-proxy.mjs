@@ -10,17 +10,19 @@ return createServer((incoming, outgoing) => {
   const isWebhook = incoming.method === 'POST' && (rawPath === '/api/telegram/getdata' || rawPath === '/api/telegram/webhook')
   const isHealth = (incoming.method === 'GET' || incoming.method === 'HEAD') && rawPath === '/api/health'
   const isVerification = (incoming.method === 'GET' || incoming.method === 'POST') && rawPath === '/api/telegram/verify'
-  if (!isWebhook && !isHealth && !isVerification) {
+  const isClawAsset = (incoming.method === 'GET' || incoming.method === 'HEAD') &&
+    /^\/captcha\/(?:playcaptcha\.(?:js|css)|telegram-proof\.js|toys\/(?:bear|bunny|cat|dino|duck|fox|frog|panda|penguin|puppy|unicorn|whale)\.png)$/.test(rawPath)
+  if (!isWebhook && !isHealth && !isVerification && !isClawAsset) {
     outgoing.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
     outgoing.end('Not Found')
     return
   }
   const headers = { ...incoming.headers, host: `127.0.0.1:${upstreamPort}` }
-  if (isVerification) {
+  if (isVerification || isClawAsset) {
     // The public ingress must never forward an administrator session or authorization.
     delete headers.authorization
     const session = incoming.headers.cookie?.split(';').map(value => value.trim()).find(value => /^tg_telegram_verification=[a-f0-9]{64}$/.test(value))
-    if (session) headers.cookie = session
+    if (isVerification && session) headers.cookie = session
     else delete headers.cookie
   }
   const upstream = httpRequest({

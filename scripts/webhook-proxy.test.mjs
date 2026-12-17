@@ -18,7 +18,13 @@ test('public ingress forwards verification only, with its scoped cookie, not the
     })
     assert.deepEqual(await publicRequest.json(), { url: verification, cookie, origin: 'https://webhook.example.test' })
     assert.equal((await fetch(base + verification)).status, 200)
-    for (const path of ['/api/moderation?verify=x', '/api/telegram/verify/', '/api/me', '/console/groups']) {
+    for (const path of ['/captcha/playcaptcha.js', '/captcha/playcaptcha.css', '/captcha/telegram-proof.js', '/captcha/toys/duck.png']) {
+      const res = await fetch(base + path, { headers: { cookie, authorization: 'Bearer fixture' } })
+      assert.equal(res.status, 200)
+      assert.deepEqual(await res.json(), { url: path })
+    }
+    assert.equal((await fetch(base + '/captcha/playcaptcha.js', {method:'POST'})).status, 404)
+    for (const path of ['/api/moderation?verify=x', '/api/telegram/verify/', '/api/me', '/console/groups', '/captcha/captcha/playcaptcha.js', '/captcha/toys/other.png']) {
       assert.equal((await fetch(base + path)).status, 404)
     }
     assert.equal((await fetch(base + '/api/telegram/verify', {method: 'PUT'})).status, 404)

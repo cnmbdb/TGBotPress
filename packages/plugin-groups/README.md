@@ -21,6 +21,10 @@
 
 此操作限超级管理员，宿主还须启用 Telegram 操作。Telegram Bot API 不会返回机器人已加入的所有群，不能一次批量拉取历史群列表。如果更新后仍没有补录入口，请确认宿主前端包含新版群组页面。
 
+## 群验证 Mini App
+
+0.1.3 恢复抓娃娃界面；公开验证链接由 Webhook 域提供，管理后台继续受 Access 保护。请配合包含验证代理和抓娃娃资源的宿主镜像升级，单独更新 npm 不会添加代理路由或游戏资源。旧的 Telegram 按钮不会自动换地址。
+
 ## 开发与反馈
 
 - [群组管理插件开发分支](https://github.com/cnmbdb/TGBotPress/tree/plugin/groups)

@@ -218,5 +218,6 @@ TGBotPress/
 给验证域名单独配置一个允许该主机名的 Cloudflare Turnstile 小组件，将 Site Key 和
 Secret 作为部署变量 `TELEGRAM_VERIFICATION_TURNSTILE_SITE_KEY` 和
 `TELEGRAM_VERIFICATION_TURNSTILE_SECRET` 写入宿主。不要把 Secret 写进仓库。
-缺少这些配置时，公开验证不会放行。部署后请用新生成的 Telegram 验证消息测试；
+用户先玩原有抓娃娃小游戏。完成后页面才启动后台检查，托管模式只在需要额外确认时显示质询。
+缺少这些配置时，公开验证不会放行。插件更新不包含宿主的代理与游戏资源，须同步更新镜像。部署后请用新生成的 Telegram 验证消息测试；
 已经发送的旧消息不会自动替换 URL。
