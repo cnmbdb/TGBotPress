@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Pool } from 'pg'
 export type VerificationHost = {
  db: Pick<Pool, 'query' | 'connect'>
@@ -15,6 +15,45 @@ export type PublicVerification = {
  siteKey: () => string | undefined
  verify: (request: Request, tokenHash: string) => Promise<boolean>
 }
+const CLAW_TOYS = ['duck','bear','panda','bunny','dino','penguin','fox','frog','whale','cat','puppy','unicorn']
+export const joinClawTarget = (tokenHash: string) => CLAW_TOYS[Number.parseInt(tokenHash.slice(0, 8), 16) % CLAW_TOYS.length]
+
+export function isSignedTelegramUser(initData: unknown, botToken: string, userId: string, now = Math.floor(Date.now() / 1000)) {
+  if (typeof initData !== 'string' || !initData || initData.length > 7680) return false
+  try {
+    const params = new URLSearchParams(initData)
+    const entries = Array.from(params)
+    if (new Set(entries.map(([k]) => k)).size !== entries.length) return false
+    const hash = params.get('hash')
+    if (!hash || !/^[a-f0-9]{64}$/.test(hash)) return false
+    const auth = params.get('auth_date')
+    if (!auth || !/^\d{9,12}$/.test(auth) || Number(auth) < now - 900 || Number(auth) > now + 30) return false
+    const user = JSON.parse(params.get('user') || 'null')
+    if (!Number.isSafeInteger(user?.id) || user.id <= 0 || String(user.id) !== userId) return false
+    const signed = entries.filter(([k]) => k !== 'hash').sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0).map(([k,v]) => k + '=' + v).join('\n')
+    const key = createHmac('sha256', 'WebAppData').update(botToken).digest()
+    const expected = createHmac('sha256', key).update(signed).digest()
+    return timingSafeEqual(expected, Buffer.from(hash, 'hex'))
+  } catch { return false }
+}
+const isJoin = (type: string) => type === 'join_member' || type === 'join_request'
+async function readJoinProof(request: Request): Promise<{initData?: unknown; toy?: unknown} | null> {
+  if (!request.body) return null
+  const reader = request.body.getReader()
+  const decoder = new TextDecoder()
+  let body = '', bytes = 0
+  try {
+    for (;;) {
+      const {done, value} = await reader.read()
+      if (done) break
+      bytes += value.length
+      if (bytes > 8192) { void reader.cancel().catch(() => undefined); return null }
+      body += decoder.decode(value, {stream:true})
+    }
+    const proof = JSON.parse(body + decoder.decode())
+    return proof && typeof proof === 'object' ? proof : null
+  } catch { return null } finally { reader.releaseLock() }
+}
 export function createVerificationApi(host: VerificationHost, publicVerification?: PublicVerification) {
 const { db, cookie, cookies, digest, equalTokens, isToken, sendVerifiedJoinNotification } = host
 const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' }
@@ -23,19 +62,19 @@ type Verification = { rid: number; bot_rid: number; chat_id: string | null; user
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)
 function result(message: string, status = 200) { return Response.json({ message }, { status, headers }) }
 function tokenFrom(request: Request) { const token = new URL(request.url).searchParams.get('verify'); return isToken(token) ? token : null }
-function tokenPage(status: string, type: string, completeUrl: string, challenge?: {siteKey: string; tokenHash: string; nonce: string}) {
+function tokenPage(status: string, type: string, completeUrl: string, challenge?: {siteKey?: string; tokenHash: string; nonce: string; joinTarget?: string}) {
   const nonce = challenge ? ` nonce="${escapeHtml(challenge.nonce)}"` : ''
   const ready = status === 'pending'
   const content = ready
-    ? `<div id="playcaptcha-root" data-complete-url="${escapeHtml(completeUrl)}" data-asset-base="/captcha/toys/"></div><div id="verification-feedback" role="status" aria-live="polite"></div>`
+    ? `<div id="playcaptcha-root" data-complete-url="${escapeHtml(completeUrl)}" data-asset-base="/captcha/toys/"${challenge?.joinTarget ? ` data-join-target="${escapeHtml(challenge.joinTarget)}"` : ''}></div><div id="verification-feedback" role="status" aria-live="polite"></div>`
     : status === 'verified'
       ? '<section class="verification-state"><h1>验证已完成</h1><p>可以关闭此页面并返回 Telegram。</p></section>'
       : `<section class="verification-state"><h1>验证链接已失效</h1><p>${type === 'ad_challenge' ? '违规验证已超时，系统将按照群组策略执行永久封禁并移出群组。' : '请返回 Telegram 重新发起验证。'}</p></section>`
   const appScript = `<script${nonce}>(()=>{const app=window.Telegram&&window.Telegram.WebApp;if(!app)return;app.ready();app.expand();app.setHeaderColor('#edf1f3');app.setBackgroundColor('#edf1f3');const feedback=document.getElementById('verification-feedback');if(feedback)new MutationObserver(()=>{if(feedback.textContent.includes('验证通过'))setTimeout(()=>app.close(),650)}).observe(feedback,{childList:true,characterData:true,subtree:true})})()</script>`
-  const captchaScript = ready ? `<script${nonce} src="/captcha/playcaptcha.js" defer></script>` : ''
-  const provider = ready && challenge ? `<script${nonce} defer src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script>
+  const captchaScript = ready ? `<script${nonce} src="/captcha/playcaptcha.js${challenge?.joinTarget ? '?v=join-2' : ''}" defer></script>` : ''
+  const provider = ready && challenge?.siteKey ? `<script${nonce} defer src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script>
     <script${nonce} src="/captcha/telegram-proof.js" defer></script>` : ''
-  const providerData = ready && challenge ? `<div id="telegram-proof" data-site-key="${escapeHtml(challenge.siteKey)}" data-cdata="${escapeHtml(challenge.tokenHash)}"></div>` : ''
+  const providerData = ready && challenge?.siteKey ? `<div id="telegram-proof" data-site-key="${escapeHtml(challenge.siteKey)}" data-cdata="${escapeHtml(challenge.tokenHash)}"></div>` : ''
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="csrf-token" content="native-verification"><title>Telegram 人机验证</title><link rel="stylesheet" href="/captcha/playcaptcha.css"><script src="https://telegram.org/js/telegram-web-app.js"${nonce}></script><style${nonce}>:root{color-scheme:light;--clawcap-bg:#fff;--clawcap-ink:#17191c;--clawcap-muted:#69707a;--clawcap-accent:#176b87;--clawcap-action:#e34b55}*{box-sizing:border-box}html,body{min-height:100%;margin:0;background:#edf1f3;color:#17191c;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}body{min-height:100vh;min-height:var(--tg-viewport-stable-height,100svh);display:flex;align-items:flex-start;justify-content:center;padding:max(12px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));overflow-x:hidden}.verification-shell{display:flex;width:min(100%,430px);margin:auto;flex-direction:column;align-items:center}.verification-brand{width:100%;margin:0 0 12px;color:#4d5963;font-size:13px;text-align:center}#playcaptcha-root{display:flex;width:100%;align-items:flex-start;justify-content:center}.verification-state{padding:28px 24px;border:1px solid #d8dee2;border-radius:12px;background:#fff;text-align:center;box-shadow:0 12px 35px #18242d14}.verification-state h1{margin:0 0 8px;font-size:20px}.verification-state p{margin:0;color:#69707a;font-size:14px;line-height:1.6}#verification-feedback{width:100%;min-height:24px;margin-top:10px;color:#176b87;font-size:13px;text-align:center}@media(max-height:760px){:root{--captcha-mini-scale:.88}.verification-brand{margin-bottom:8px}}@media(max-width:380px){:root{--captcha-mini-scale:.82}}@media(max-height:660px){:root{--captcha-mini-scale:.78}.verification-brand{font-size:12px}}</style>${provider}${captchaScript}</head><body><main class="verification-shell"><p class="verification-brand">Telegram 安全验证</p>${content}${providerData}</main>${appScript}</body></html>`
 }
 async function telegram(botToken: string, method: string, payload: Record<string, unknown>) {
@@ -55,24 +94,27 @@ async function telegramVerificationApi(request: Request) {
   if (!token) return result('验证链接不存在。', 404)
   const tokenHash = digest(token)
   const publicOrigin = publicVerification?.origin()
-  const siteKey = publicVerification?.siteKey()
-  if (publicVerification && (!publicOrigin || !siteKey)) return result('验证服务暂未配置，请联系群管理员。', 503)
+  if (publicVerification && !publicOrigin) return result('验证服务暂未配置，请联系群管理员。', 503)
   const sessionCookie = (value: string, seconds: number) => publicVerification
     ? `${cookieName}=${value}; Path=${publicVerification.path}; HttpOnly; SameSite=Lax; Max-Age=${seconds}${publicOrigin?.startsWith('https:') ? '; Secure' : ''}`
     : cookie(cookieName, value, seconds)
+  const found = await db.query<Verification>('SELECT rid,bot_rid,chat_id::text,user_id::text,verification_type,status,expires_at,verification_message_id,mini_app_message_id,user_chat_id::text FROM t_telegram_verification WHERE token_hash=$1 LIMIT 1', [tokenHash])
+  const row = found.rows[0]
+  if (!row) return result('验证链接不存在。', 404)
+  const join = isJoin(row.verification_type)
+  const siteKey = join ? undefined : publicVerification?.siteKey()
+  if (publicVerification && !join && !siteKey) return result('验证服务暂未配置，请联系群管理员。', 503)
   if (request.method === 'GET') {
-    const found = await db.query<Verification>('SELECT rid,bot_rid,chat_id::text,user_id::text,verification_type,status,expires_at,verification_message_id,mini_app_message_id,user_chat_id::text FROM t_telegram_verification WHERE token_hash=$1 LIMIT 1', [tokenHash])
-    const row = found.rows[0]
-    if (!row) return result('验证链接不存在。', 404)
     const expired = row.status === 'pending' && new Date(row.expires_at).getTime() <= Date.now()
     const displayStatus = expired ? 'expired' : row.status
     const origin = publicOrigin || process.env.PLATFORM_ORIGIN
     if (!origin) return result('验证服务地址尚未配置。', 503)
     const completeUrl = new URL((publicVerification?.path ?? '/api/moderation') + '?verify=' + encodeURIComponent(token), new URL(origin).origin).toString()
-    const nonce = siteKey ? randomBytes(16).toString('base64') : ''
-    const page = tokenPage(displayStatus, row.verification_type, completeUrl, siteKey ? {siteKey, tokenHash, nonce} : undefined)
+    const nonce = randomBytes(16).toString('base64')
+    const page = tokenPage(displayStatus, row.verification_type, completeUrl, {siteKey, tokenHash, nonce, joinTarget:join ? joinClawTarget(tokenHash) : undefined})
     const response = new Response(page, { status: ['expired', 'expiring'].includes(displayStatus) ? 410 : 200, headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } })
-    if (nonce) response.headers.set('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}' https://telegram.org https://challenges.cloudflare.com; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data:; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; base-uri 'none'; form-action 'none'`)
+    const provider = siteKey ? ' https://challenges.cloudflare.com' : ''
+    response.headers.set('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}' https://telegram.org${provider}; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data:; frame-src ${provider.trim() || "'none'"}; connect-src 'self'${provider}; base-uri 'none'; form-action 'none'`)
     if (displayStatus === 'pending') {
       const remaining = Math.max(1, Math.min(86400, Math.floor((new Date(row.expires_at).getTime() - Date.now()) / 1000)))
       response.headers.append('Set-Cookie', sessionCookie(tokenHash, remaining))
@@ -84,7 +126,14 @@ async function telegramVerificationApi(request: Request) {
   if (!origin || request.headers.get('origin') !== origin || !request.headers.get('content-type')?.startsWith('application/json')) return result('请求来源无效。', 403)
   const gate = cookies(request)[cookieName]
   if (!gate || !equalTokens(gate, tokenHash) || request.headers.get('x-csrf-token') !== 'native-verification') return result('验证会话已失效，请重新打开验证链接。', 419)
-  if (publicVerification && !await publicVerification.verify(request, tokenHash)) return result('人机验证失败或已过期，请重试。', 422)
+  if (join) {
+    if (!publicVerification) return result('请从机器人私聊打开最新的入群验证。', 403)
+    const proof = await readJoinProof(request)
+    const botToken = (await db.query<{bot_token:string}>('SELECT bot_token FROM t_telegram_bot WHERE rid=$1', [row.bot_rid])).rows[0]?.bot_token
+    if (!botToken || !proof || !isSignedTelegramUser(proof.initData, botToken, row.user_id)) return result('请使用指定 Telegram 账号，从机器人私聊打开验证。', 403)
+    if (proof.toy !== joinClawTarget(tokenHash)) return result('请抓取指定玩具。', 422)
+  }
+  if (publicVerification && !join && !await publicVerification.verify(request, tokenHash)) return result('人机验证失败或已过期，请重试。', 422)
   const client = await db.connect()
   let verification: Verification | undefined
   try {
@@ -136,12 +185,21 @@ async function telegramVerificationApi(request: Request) {
   if (verification.verification_type === 'ad_challenge') await db.query("UPDATE t_telegram_moderated_member SET status='released',update_time=now() WHERE bot_rid=$1 AND chat_id=$2 AND user_id=$3 AND status='active'", [verification.bot_rid, verification.chat_id, verification.user_id])
   await audit(verification, 'passed', verification.verification_message_id)
   const promptChatId = ['join_request','support'].includes(verification.verification_type) ? verification.user_chat_id : verification.chat_id
-  if (verification.verification_message_id && promptChatId) void telegram(botToken, 'deleteMessage', { chat_id: promptChatId, message_id: verification.verification_message_id })
-  if (verification.mini_app_message_id && verification.user_chat_id) void telegram(botToken, 'deleteMessage', { chat_id: verification.user_chat_id, message_id: verification.mini_app_message_id })
+  const cleanup = []
+  if (verification.verification_message_id && promptChatId) {
+    const prompt = { chat_id: promptChatId, message_id: verification.verification_message_id }
+    cleanup.push(telegram(botToken, 'deleteMessage', prompt).then(deleted =>
+      !deleted.ok && verification!.verification_type === 'join_member'
+        ? telegram(botToken, 'editMessageReplyMarkup', { ...prompt, reply_markup:{ inline_keyboard:[] } }).then(() => undefined)
+        : undefined))
+  }
+  if (verification.mini_app_message_id && verification.user_chat_id) {
+    cleanup.push(telegram(botToken, 'deleteMessage', { chat_id: verification.user_chat_id, message_id: verification.mini_app_message_id }))
+  }
+  await Promise.all(cleanup)
   if (['join_member', 'join_request'].includes(verification.verification_type) && verification.chat_id) {
     try {
-      const notified = await sendVerifiedJoinNotification({ pool: db, fetcher: fetch, botRid: verification.bot_rid, token: botToken, bot: bot.rows[0], chatId: verification.chat_id, userId: verification.user_id })
-      if (!notified) await telegram(botToken, 'sendMessage', { chat_id: verification.chat_id, text: '验证通过，欢迎加入。', allow_sending_without_reply: true })
+      await sendVerifiedJoinNotification({ pool: db, fetcher: fetch, botRid: verification.bot_rid, token: botToken, bot: bot.rows[0], chatId: verification.chat_id, userId: verification.user_id })
     } catch { /* A welcome-message failure must not undo Telegram approval or completed verification. */ }
   }
   const response = result('验证通过，可以返回 Telegram。')

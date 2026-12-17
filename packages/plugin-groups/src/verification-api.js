@@ -1,4 +1,51 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+const CLAW_TOYS = ["duck", "bear", "panda", "bunny", "dino", "penguin", "fox", "frog", "whale", "cat", "puppy", "unicorn"];
+const joinClawTarget = (tokenHash) => CLAW_TOYS[Number.parseInt(tokenHash.slice(0, 8), 16) % CLAW_TOYS.length];
+function isSignedTelegramUser(initData, botToken, userId, now = Math.floor(Date.now() / 1e3)) {
+  if (typeof initData !== "string" || !initData || initData.length > 7680) return false;
+  try {
+    const params = new URLSearchParams(initData);
+    const entries = Array.from(params);
+    if (new Set(entries.map(([k]) => k)).size !== entries.length) return false;
+    const hash = params.get("hash");
+    if (!hash || !/^[a-f0-9]{64}$/.test(hash)) return false;
+    const auth = params.get("auth_date");
+    if (!auth || !/^\d{9,12}$/.test(auth) || Number(auth) < now - 900 || Number(auth) > now + 30) return false;
+    const user = JSON.parse(params.get("user") || "null");
+    if (!Number.isSafeInteger(user?.id) || user.id <= 0 || String(user.id) !== userId) return false;
+    const signed = entries.filter(([k]) => k !== "hash").sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => k + "=" + v).join("\n");
+    const key = createHmac("sha256", "WebAppData").update(botToken).digest();
+    const expected = createHmac("sha256", key).update(signed).digest();
+    return timingSafeEqual(expected, Buffer.from(hash, "hex"));
+  } catch {
+    return false;
+  }
+}
+const isJoin = (type) => type === "join_member" || type === "join_request";
+async function readJoinProof(request) {
+  if (!request.body) return null;
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let body = "", bytes = 0;
+  try {
+    for (; ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.length;
+      if (bytes > 8192) {
+        void reader.cancel().catch(() => void 0);
+        return null;
+      }
+      body += decoder.decode(value, { stream: true });
+    }
+    const proof = JSON.parse(body + decoder.decode());
+    return proof && typeof proof === "object" ? proof : null;
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
 function createVerificationApi(host, publicVerification) {
   const { db, cookie, cookies, digest, equalTokens, isToken, sendVerifiedJoinNotification } = host;
   const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" };
@@ -14,12 +61,12 @@ function createVerificationApi(host, publicVerification) {
   function tokenPage(status, type, completeUrl, challenge) {
     const nonce = challenge ? ` nonce="${escapeHtml(challenge.nonce)}"` : "";
     const ready = status === "pending";
-    const content = ready ? `<div id="playcaptcha-root" data-complete-url="${escapeHtml(completeUrl)}" data-asset-base="/captcha/toys/"></div><div id="verification-feedback" role="status" aria-live="polite"></div>` : status === "verified" ? '<section class="verification-state"><h1>\u9A8C\u8BC1\u5DF2\u5B8C\u6210</h1><p>\u53EF\u4EE5\u5173\u95ED\u6B64\u9875\u9762\u5E76\u8FD4\u56DE Telegram\u3002</p></section>' : `<section class="verification-state"><h1>\u9A8C\u8BC1\u94FE\u63A5\u5DF2\u5931\u6548</h1><p>${type === "ad_challenge" ? "\u8FDD\u89C4\u9A8C\u8BC1\u5DF2\u8D85\u65F6\uFF0C\u7CFB\u7EDF\u5C06\u6309\u7167\u7FA4\u7EC4\u7B56\u7565\u6267\u884C\u6C38\u4E45\u5C01\u7981\u5E76\u79FB\u51FA\u7FA4\u7EC4\u3002" : "\u8BF7\u8FD4\u56DE Telegram \u91CD\u65B0\u53D1\u8D77\u9A8C\u8BC1\u3002"}</p></section>`;
+    const content = ready ? `<div id="playcaptcha-root" data-complete-url="${escapeHtml(completeUrl)}" data-asset-base="/captcha/toys/"${challenge?.joinTarget ? ` data-join-target="${escapeHtml(challenge.joinTarget)}"` : ""}></div><div id="verification-feedback" role="status" aria-live="polite"></div>` : status === "verified" ? '<section class="verification-state"><h1>\u9A8C\u8BC1\u5DF2\u5B8C\u6210</h1><p>\u53EF\u4EE5\u5173\u95ED\u6B64\u9875\u9762\u5E76\u8FD4\u56DE Telegram\u3002</p></section>' : `<section class="verification-state"><h1>\u9A8C\u8BC1\u94FE\u63A5\u5DF2\u5931\u6548</h1><p>${type === "ad_challenge" ? "\u8FDD\u89C4\u9A8C\u8BC1\u5DF2\u8D85\u65F6\uFF0C\u7CFB\u7EDF\u5C06\u6309\u7167\u7FA4\u7EC4\u7B56\u7565\u6267\u884C\u6C38\u4E45\u5C01\u7981\u5E76\u79FB\u51FA\u7FA4\u7EC4\u3002" : "\u8BF7\u8FD4\u56DE Telegram \u91CD\u65B0\u53D1\u8D77\u9A8C\u8BC1\u3002"}</p></section>`;
     const appScript = `<script${nonce}>(()=>{const app=window.Telegram&&window.Telegram.WebApp;if(!app)return;app.ready();app.expand();app.setHeaderColor('#edf1f3');app.setBackgroundColor('#edf1f3');const feedback=document.getElementById('verification-feedback');if(feedback)new MutationObserver(()=>{if(feedback.textContent.includes('\u9A8C\u8BC1\u901A\u8FC7'))setTimeout(()=>app.close(),650)}).observe(feedback,{childList:true,characterData:true,subtree:true})})()</script>`;
-    const captchaScript = ready ? `<script${nonce} src="/captcha/playcaptcha.js" defer></script>` : "";
-    const provider = ready && challenge ? `<script${nonce} defer src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script>
+    const captchaScript = ready ? `<script${nonce} src="/captcha/playcaptcha.js${challenge?.joinTarget ? "?v=join-2" : ""}" defer></script>` : "";
+    const provider = ready && challenge?.siteKey ? `<script${nonce} defer src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script>
     <script${nonce} src="/captcha/telegram-proof.js" defer></script>` : "";
-    const providerData = ready && challenge ? `<div id="telegram-proof" data-site-key="${escapeHtml(challenge.siteKey)}" data-cdata="${escapeHtml(challenge.tokenHash)}"></div>` : "";
+    const providerData = ready && challenge?.siteKey ? `<div id="telegram-proof" data-site-key="${escapeHtml(challenge.siteKey)}" data-cdata="${escapeHtml(challenge.tokenHash)}"></div>` : "";
     return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="csrf-token" content="native-verification"><title>Telegram \u4EBA\u673A\u9A8C\u8BC1</title><link rel="stylesheet" href="/captcha/playcaptcha.css"><script src="https://telegram.org/js/telegram-web-app.js"${nonce}></script><style${nonce}>:root{color-scheme:light;--clawcap-bg:#fff;--clawcap-ink:#17191c;--clawcap-muted:#69707a;--clawcap-accent:#176b87;--clawcap-action:#e34b55}*{box-sizing:border-box}html,body{min-height:100%;margin:0;background:#edf1f3;color:#17191c;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}body{min-height:100vh;min-height:var(--tg-viewport-stable-height,100svh);display:flex;align-items:flex-start;justify-content:center;padding:max(12px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));overflow-x:hidden}.verification-shell{display:flex;width:min(100%,430px);margin:auto;flex-direction:column;align-items:center}.verification-brand{width:100%;margin:0 0 12px;color:#4d5963;font-size:13px;text-align:center}#playcaptcha-root{display:flex;width:100%;align-items:flex-start;justify-content:center}.verification-state{padding:28px 24px;border:1px solid #d8dee2;border-radius:12px;background:#fff;text-align:center;box-shadow:0 12px 35px #18242d14}.verification-state h1{margin:0 0 8px;font-size:20px}.verification-state p{margin:0;color:#69707a;font-size:14px;line-height:1.6}#verification-feedback{width:100%;min-height:24px;margin-top:10px;color:#176b87;font-size:13px;text-align:center}@media(max-height:760px){:root{--captcha-mini-scale:.88}.verification-brand{margin-bottom:8px}}@media(max-width:380px){:root{--captcha-mini-scale:.82}}@media(max-height:660px){:root{--captcha-mini-scale:.78}.verification-brand{font-size:12px}}</style>${provider}${captchaScript}</head><body><main class="verification-shell"><p class="verification-brand">Telegram \u5B89\u5168\u9A8C\u8BC1</p>${content}${providerData}</main>${appScript}</body></html>`;
   }
   async function telegram(botToken, method, payload) {
@@ -41,22 +88,25 @@ function createVerificationApi(host, publicVerification) {
     if (!token) return result("\u9A8C\u8BC1\u94FE\u63A5\u4E0D\u5B58\u5728\u3002", 404);
     const tokenHash = digest(token);
     const publicOrigin = publicVerification?.origin();
-    const siteKey = publicVerification?.siteKey();
-    if (publicVerification && (!publicOrigin || !siteKey)) return result("\u9A8C\u8BC1\u670D\u52A1\u6682\u672A\u914D\u7F6E\uFF0C\u8BF7\u8054\u7CFB\u7FA4\u7BA1\u7406\u5458\u3002", 503);
+    if (publicVerification && !publicOrigin) return result("\u9A8C\u8BC1\u670D\u52A1\u6682\u672A\u914D\u7F6E\uFF0C\u8BF7\u8054\u7CFB\u7FA4\u7BA1\u7406\u5458\u3002", 503);
     const sessionCookie = (value, seconds) => publicVerification ? `${cookieName}=${value}; Path=${publicVerification.path}; HttpOnly; SameSite=Lax; Max-Age=${seconds}${publicOrigin?.startsWith("https:") ? "; Secure" : ""}` : cookie(cookieName, value, seconds);
+    const found = await db.query("SELECT rid,bot_rid,chat_id::text,user_id::text,verification_type,status,expires_at,verification_message_id,mini_app_message_id,user_chat_id::text FROM t_telegram_verification WHERE token_hash=$1 LIMIT 1", [tokenHash]);
+    const row = found.rows[0];
+    if (!row) return result("\u9A8C\u8BC1\u94FE\u63A5\u4E0D\u5B58\u5728\u3002", 404);
+    const join = isJoin(row.verification_type);
+    const siteKey = join ? void 0 : publicVerification?.siteKey();
+    if (publicVerification && !join && !siteKey) return result("\u9A8C\u8BC1\u670D\u52A1\u6682\u672A\u914D\u7F6E\uFF0C\u8BF7\u8054\u7CFB\u7FA4\u7BA1\u7406\u5458\u3002", 503);
     if (request.method === "GET") {
-      const found = await db.query("SELECT rid,bot_rid,chat_id::text,user_id::text,verification_type,status,expires_at,verification_message_id,mini_app_message_id,user_chat_id::text FROM t_telegram_verification WHERE token_hash=$1 LIMIT 1", [tokenHash]);
-      const row = found.rows[0];
-      if (!row) return result("\u9A8C\u8BC1\u94FE\u63A5\u4E0D\u5B58\u5728\u3002", 404);
       const expired = row.status === "pending" && new Date(row.expires_at).getTime() <= Date.now();
       const displayStatus = expired ? "expired" : row.status;
       const origin2 = publicOrigin || process.env.PLATFORM_ORIGIN;
       if (!origin2) return result("\u9A8C\u8BC1\u670D\u52A1\u5730\u5740\u5C1A\u672A\u914D\u7F6E\u3002", 503);
       const completeUrl = new URL((publicVerification?.path ?? "/api/moderation") + "?verify=" + encodeURIComponent(token), new URL(origin2).origin).toString();
-      const nonce = siteKey ? randomBytes(16).toString("base64") : "";
-      const page = tokenPage(displayStatus, row.verification_type, completeUrl, siteKey ? { siteKey, tokenHash, nonce } : void 0);
+      const nonce = randomBytes(16).toString("base64");
+      const page = tokenPage(displayStatus, row.verification_type, completeUrl, { siteKey, tokenHash, nonce, joinTarget: join ? joinClawTarget(tokenHash) : void 0 });
       const response2 = new Response(page, { status: ["expired", "expiring"].includes(displayStatus) ? 410 : 200, headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
-      if (nonce) response2.headers.set("Content-Security-Policy", `default-src 'none'; script-src 'nonce-${nonce}' https://telegram.org https://challenges.cloudflare.com; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data:; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; base-uri 'none'; form-action 'none'`);
+      const provider = siteKey ? " https://challenges.cloudflare.com" : "";
+      response2.headers.set("Content-Security-Policy", `default-src 'none'; script-src 'nonce-${nonce}' https://telegram.org${provider}; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data:; frame-src ${provider.trim() || "'none'"}; connect-src 'self'${provider}; base-uri 'none'; form-action 'none'`);
       if (displayStatus === "pending") {
         const remaining = Math.max(1, Math.min(86400, Math.floor((new Date(row.expires_at).getTime() - Date.now()) / 1e3)));
         response2.headers.append("Set-Cookie", sessionCookie(tokenHash, remaining));
@@ -68,13 +118,20 @@ function createVerificationApi(host, publicVerification) {
     if (!origin || request.headers.get("origin") !== origin || !request.headers.get("content-type")?.startsWith("application/json")) return result("\u8BF7\u6C42\u6765\u6E90\u65E0\u6548\u3002", 403);
     const gate = cookies(request)[cookieName];
     if (!gate || !equalTokens(gate, tokenHash) || request.headers.get("x-csrf-token") !== "native-verification") return result("\u9A8C\u8BC1\u4F1A\u8BDD\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u9A8C\u8BC1\u94FE\u63A5\u3002", 419);
-    if (publicVerification && !await publicVerification.verify(request, tokenHash)) return result("\u4EBA\u673A\u9A8C\u8BC1\u5931\u8D25\u6216\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u8BD5\u3002", 422);
+    if (join) {
+      if (!publicVerification) return result("\u8BF7\u4ECE\u673A\u5668\u4EBA\u79C1\u804A\u6253\u5F00\u6700\u65B0\u7684\u5165\u7FA4\u9A8C\u8BC1\u3002", 403);
+      const proof = await readJoinProof(request);
+      const botToken2 = (await db.query("SELECT bot_token FROM t_telegram_bot WHERE rid=$1", [row.bot_rid])).rows[0]?.bot_token;
+      if (!botToken2 || !proof || !isSignedTelegramUser(proof.initData, botToken2, row.user_id)) return result("\u8BF7\u4F7F\u7528\u6307\u5B9A Telegram \u8D26\u53F7\uFF0C\u4ECE\u673A\u5668\u4EBA\u79C1\u804A\u6253\u5F00\u9A8C\u8BC1\u3002", 403);
+      if (proof.toy !== joinClawTarget(tokenHash)) return result("\u8BF7\u6293\u53D6\u6307\u5B9A\u73A9\u5177\u3002", 422);
+    }
+    if (publicVerification && !join && !await publicVerification.verify(request, tokenHash)) return result("\u4EBA\u673A\u9A8C\u8BC1\u5931\u8D25\u6216\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u8BD5\u3002", 422);
     const client = await db.connect();
     let verification;
     try {
       await client.query("BEGIN");
-      const found = await client.query("SELECT rid,bot_rid,chat_id::text,user_id::text,verification_type,status,expires_at,verification_message_id,mini_app_message_id,user_chat_id::text FROM t_telegram_verification WHERE token_hash=$1 FOR UPDATE", [tokenHash]);
-      verification = found.rows[0];
+      const found2 = await client.query("SELECT rid,bot_rid,chat_id::text,user_id::text,verification_type,status,expires_at,verification_message_id,mini_app_message_id,user_chat_id::text FROM t_telegram_verification WHERE token_hash=$1 FOR UPDATE", [tokenHash]);
+      verification = found2.rows[0];
       if (!verification) {
         await client.query("ROLLBACK");
         return result("\u9A8C\u8BC1\u94FE\u63A5\u4E0D\u5B58\u5728\u3002", 404);
@@ -131,12 +188,18 @@ function createVerificationApi(host, publicVerification) {
     if (verification.verification_type === "ad_challenge") await db.query("UPDATE t_telegram_moderated_member SET status='released',update_time=now() WHERE bot_rid=$1 AND chat_id=$2 AND user_id=$3 AND status='active'", [verification.bot_rid, verification.chat_id, verification.user_id]);
     await audit(verification, "passed", verification.verification_message_id);
     const promptChatId = ["join_request", "support"].includes(verification.verification_type) ? verification.user_chat_id : verification.chat_id;
-    if (verification.verification_message_id && promptChatId) void telegram(botToken, "deleteMessage", { chat_id: promptChatId, message_id: verification.verification_message_id });
-    if (verification.mini_app_message_id && verification.user_chat_id) void telegram(botToken, "deleteMessage", { chat_id: verification.user_chat_id, message_id: verification.mini_app_message_id });
+    const cleanup = [];
+    if (verification.verification_message_id && promptChatId) {
+      const prompt = { chat_id: promptChatId, message_id: verification.verification_message_id };
+      cleanup.push(telegram(botToken, "deleteMessage", prompt).then((deleted) => !deleted.ok && verification.verification_type === "join_member" ? telegram(botToken, "editMessageReplyMarkup", { ...prompt, reply_markup: { inline_keyboard: [] } }).then(() => void 0) : void 0));
+    }
+    if (verification.mini_app_message_id && verification.user_chat_id) {
+      cleanup.push(telegram(botToken, "deleteMessage", { chat_id: verification.user_chat_id, message_id: verification.mini_app_message_id }));
+    }
+    await Promise.all(cleanup);
     if (["join_member", "join_request"].includes(verification.verification_type) && verification.chat_id) {
       try {
-        const notified = await sendVerifiedJoinNotification({ pool: db, fetcher: fetch, botRid: verification.bot_rid, token: botToken, bot: bot.rows[0], chatId: verification.chat_id, userId: verification.user_id });
-        if (!notified) await telegram(botToken, "sendMessage", { chat_id: verification.chat_id, text: "\u9A8C\u8BC1\u901A\u8FC7\uFF0C\u6B22\u8FCE\u52A0\u5165\u3002", allow_sending_without_reply: true });
+        await sendVerifiedJoinNotification({ pool: db, fetcher: fetch, botRid: verification.bot_rid, token: botToken, bot: bot.rows[0], chatId: verification.chat_id, userId: verification.user_id });
       } catch {
       }
     }
@@ -147,5 +210,7 @@ function createVerificationApi(host, publicVerification) {
   return telegramVerificationApi;
 }
 export {
-  createVerificationApi
+  createVerificationApi,
+  isSignedTelegramUser,
+  joinClawTarget
 };

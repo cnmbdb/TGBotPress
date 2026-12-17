@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { classifyTelegramJoinUpdate, multiplyRate, sendVerifiedJoinNotification, syncTelegramJoinUpdates } from './telegram-join-updates.server'
+import { classifyTelegramJoinUpdate, respondToJoinButton, sendJoinPrivatePrompt, multiplyRate, sendVerifiedJoinNotification, syncTelegramJoinUpdates } from './telegram-join-updates.server'
 import { estimateTelegramAccountAgeSeconds } from './telegram-account-age.server'
 
 test('multiplies decimal exchange rates without floating point rounding', () => {
@@ -171,7 +171,7 @@ test('creates a private verification prompt instead of approving a captcha-enabl
       if (sql.startsWith('UPDATE t_platform_telegram_update')) return { rows: [], rowCount: 1 }
       throw new Error('unexpected query: ' + sql)
     },
-    connect: async () => ({ query: async (sql: string, values?: unknown[]) => { sqlCalls.push({ sql, values }); return { rows: [], rowCount: 1 } }, release() {} }),
+    connect: async () => ({ query: async (sql: string, values?: unknown[]) => { sqlCalls.push({ sql, values }); return { rows: sql.startsWith('INSERT INTO t_telegram_verification') ? [{rid:'91'}] : [], rowCount: 1 } }, release() {} }),
   } as never
   const result = await syncTelegramJoinUpdates({ pool, enabled: true, fetcher: async (input, init) => {
     calls.push({ method: String(input).split('/').pop() || '', payload: JSON.parse(String(init?.body || '{}')) })
@@ -190,6 +190,7 @@ test('restricts a new member before sending the group verification prompt', asyn
   process.env.PLATFORM_ORIGIN = 'https://admin.example.test'
   process.env.WEBHOOK_PUBLIC_ORIGIN = 'https://webhook.example.test'
   const calls: string[] = []
+  const messages: unknown[] = []
   let claimSql = ''
   const update = { rid: 10, bot_rid: 2, update_body: { chat_member: { chat: { id: -1009 }, old_chat_member: { status: 'left' }, new_chat_member: { status: 'member', user: { id: 8559682246, first_name: 'Bob' } } } } }
   const pool = {
@@ -200,17 +201,18 @@ test('restricts a new member before sending the group verification prompt', asyn
       if (sql.startsWith('UPDATE t_telegram_verification') || sql.startsWith('INSERT INTO t_telegram_moderation_log') || sql.startsWith('UPDATE t_platform_telegram_update')) return { rows: [], rowCount: 1 }
       throw new Error('unexpected query: ' + sql)
     },
-    connect: async () => ({ query: async () => ({ rows: [], rowCount: 1 }), release() {} }),
+    connect: async () => ({ query: async (sql: string) => ({ rows: sql.startsWith('INSERT INTO t_telegram_verification') ? [{rid:'91'}] : [], rowCount: 1 }), release() {} }),
   } as never
-  const result = await syncTelegramJoinUpdates({ pool, enabled: true, fetcher: async (input) => {
+  const result = await syncTelegramJoinUpdates({ pool, enabled: true, fetcher: async (input, init) => {
     const method = String(input).split('/').pop() || ''
     calls.push(method)
+    if (method === 'sendMessage') messages.push(JSON.parse(String(init?.body)))
     return Response.json({ ok: true, result: { message_id: 89, total_count: 0 } })
   } })
   assert.deepEqual(result, { skipped: false, processed: 1, failed: 0 })
   assert.ok(claimSql.includes("update_body ? 'chat_member'"))
   assert.deepEqual(calls, ['getUserProfilePhotos', 'restrictChatMember', 'sendMessage'])
-  assert.match(String(calls[2]), /sendMessage/)
+  assert.deepEqual((messages[0] as any).reply_markup.inline_keyboard[0][0],{text:'前往机器人私聊验证',callback_data:'jv:91'})
 })
 
 
@@ -234,7 +236,7 @@ test('screens new members without usernames even when full join captcha is disab
       if (sql.startsWith('UPDATE t_telegram_verification') || sql.startsWith('INSERT INTO t_telegram_moderation_log') || sql.startsWith('UPDATE t_platform_telegram_update')) return { rows: [], rowCount: 1 }
       throw new Error('unexpected query: ' + sql)
     },
-    connect: async () => ({ query: async () => ({ rows: [], rowCount: 1 }), release() {} }),
+    connect: async () => ({ query: async (sql: string) => ({ rows: sql.startsWith('INSERT INTO t_telegram_verification') ? [{rid:'91'}] : [], rowCount: 1 }), release() {} }),
   } as never
   const result = await syncTelegramJoinUpdates({ pool, enabled: true, fetcher: async (input, init) => {
     calls.push({ method: String(input).split('/').pop() || '', payload: JSON.parse(String(init?.body || '{}')) })
@@ -261,4 +263,51 @@ test('declines a join request whose profile matches high-risk ad terms', async (
   } })
   assert.deepEqual(result, { skipped: false, processed: 1, failed: 0 })
   assert.deepEqual(calls.map(call => call.method), ['declineChatJoinRequest'])
+})
+
+test('group verification button rejects other users and opens only the intended private bot chat', async () => {
+  const answers: any[] = []
+  let live = true, sameMessage = true
+  const pool = {query: async (sql:string, args:unknown[]) => {
+    assert.match(sql, /v.chat_id=\$3 AND v.verification_message_id=\$4/)
+    assert.deepEqual(args, [4,'31','-1009','90'])
+    return {rows:[{bot_token:'12345:Abcdefghijklmnopqrstuvwxyz_123',bot_username:'@test_verify_bot',user_id:sameMessage?'55':null,status:'pending',active:live}]}
+  }} as never
+  const fetcher:typeof fetch = async (url,init) => {
+    assert.match(String(url), /answerCallbackQuery$/)
+    answers.push(JSON.parse(String(init?.body)))
+    return Response.json({ok:true})
+  }
+  const click = (id:number) => respondToJoinButton(pool,fetcher,4,{id:'callback',data:'jv:31',from:{id},message:{message_id:90,chat:{id:-1009,type:'supergroup'}}})
+  await click(56)
+  await click(55)
+  live=false; await click(55)
+  sameMessage=false; await click(55)
+  assert.deepEqual(answers.map(({text,url,show_alert}) => [text,url,show_alert]),[
+    ['不是指定用户，请勿点击。',undefined,true],[undefined,'https://t.me/test_verify_bot?start=jv_31',undefined],
+    ['该验证提示已失效。',undefined,true],['该验证提示已失效。',undefined,true],
+  ])
+})
+
+test('private start sends one game prompt to the matched user and never returns a forwarded link to another user', async () => {
+  process.env.WEBHOOK_PUBLIC_ORIGIN='https://webhook.example.test'
+  let prompt:string|undefined
+  const calls:any[]=[]
+  const pool={connect:async()=>({query:async(sql:string,args?:string[])=>{
+    if (sql.startsWith('SELECT mini_app_message_id')) {
+      assert.match(sql,/user_id=\$3 AND user_chat_id=\$3/)
+      return {rows:args?.[2] === '55' ? [{mini_app_message_id:prompt}] : []}
+    }
+    if(sql.startsWith('UPDATE')) prompt=args?.[1]
+    return {rows:[]}
+  },release(){}})} as never
+  const fetcher:typeof fetch=async (_u,i)=>{calls.push(JSON.parse(String(i?.body)));return Response.json({ok:true,result:{message_id:91}})}
+  const start=(user:string)=>sendJoinPrivatePrompt(pool,fetcher,4,'12345:Abcdefghijklmnopqrstuvwxyz_123','31',user)
+  assert.equal(await start('56'),false)
+  assert.equal(await start('55'),true)
+  assert.equal(await start('55'),true)
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].chat_id,'55')
+  assert.equal(calls[0].protect_content,true)
+  assert.match(calls[0].reply_markup.inline_keyboard[0][0].web_app.url,/^https:\/\/webhook[.]example[.]test\/api\/telegram\/verify[?]verify=[a-f0-9]{64}$/)
 })

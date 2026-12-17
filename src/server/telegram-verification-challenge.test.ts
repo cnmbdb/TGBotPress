@@ -1,8 +1,9 @@
+import { createHmac } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { telegramVerificationChallenge } from './telegram-verification-challenge.server'
 import { telegramVerificationUrl } from '../../packages/plugin-groups/src/verification-origin.js'
-import { createVerificationApi } from '../../packages/plugin-groups/src/verification-api.source'
+import { createVerificationApi, joinClawTarget } from '../../packages/plugin-groups/src/verification-api.source'
 
 const base = 'https://webhook.example.test'
 const token = '1'.repeat(64)
@@ -44,7 +45,7 @@ test('verification page stays public, while POST rejects wrong origin or unverif
   setEnv()
   let connections = 0
   const mock = {
-    db: {query: async () => ({rows:[{rid:1,verification_type:'join_request',status:'pending',expires_at:new Date(Date.now()+60000)}]}), connect:async () => {connections++; throw Error('unexpected write')} },
+    db: {query: async () => ({rows:[{rid:1,verification_type:'ad_challenge',status:'pending',expires_at:new Date(Date.now()+60000)}]}), connect:async () => {connections++; throw Error('unexpected write')} },
     cookie: () => {throw Error('legacy cookie used')}, cookies: () => ({tg_telegram_verification:hash}),
     digest: () => hash, equalTokens: (a:string,b:string)=>a===b, isToken: (v:unknown)=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v),
     sendVerifiedJoinNotification: async () => false,
@@ -65,4 +66,49 @@ test('verification page stays public, while POST rejects wrong origin or unverif
   assert.equal((await handler(complete('fixture', 'https://admin.example.test'))).status, 403)
   assert.equal((await handler(complete('fixture'))).status, 422)
   assert.equal(connections, 0)
+})
+
+test('join claw needs no Turnstile and releases only the signed Telegram user; removes the two exact prompts', async () => {
+  const botToken = '12345:test-only-token'
+  const row = {rid:31,bot_rid:4,chat_id:'-1009',user_id:'55',user_chat_id:'55',verification_type:'join_member',status:'pending',expires_at:new Date(Date.now()+60000),verification_message_id:90,mini_app_message_id:91}
+  const args: Array<[string,unknown]> = []
+  let writes = 0, welcome = 0
+  const signed = (id: number, age = 0) => {
+    const p = new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)-age),user:JSON.stringify({id})})
+    const key = createHmac('sha256','WebAppData').update(botToken).digest()
+    p.set('hash',createHmac('sha256',key).update(Array.from(p, ([k,v]) => k+'='+v).join('\n')).digest('hex'))
+    return p.toString()
+  }
+  const make = (body:unknown) => new Request(base+'/api/telegram/verify?verify='+token,{method:'POST',headers:{origin:base,'content-type':'application/json','x-csrf-token':'native-verification'},body:JSON.stringify(body)})
+  const opts = {origin:() => base,path:'/api/telegram/verify',siteKey:() => undefined,verify:async () => {throw Error('join must not contact Turnstile')}}
+  const query = async (sql: string) => {
+    if(sql.startsWith('SELECT bot_token')) return {rows:[{bot_token:botToken}]}
+    if(sql.includes('FROM t_telegram_verification')) return {rows:[row]}
+    return {rows:[]}
+  }
+  const mock = {
+    db:{query,connect:async()=>{writes++;return {query,release(){}}}},cookies:()=>({tg_telegram_verification:hash}),
+    cookie:()=>'',digest:()=>hash,equalTokens:(a:string,b:string)=>a===b,isToken:(v:unknown)=>v===token,
+    sendVerifiedJoinNotification:async()=>{welcome++;return false}
+  }
+  const oldActions=process.env.PLATFORM_TELEGRAM_ACTIONS, oldFetch=globalThis.fetch
+  process.env.PLATFORM_TELEGRAM_ACTIONS='true'
+  globalThis.fetch=async (url,init)=>{args.push([String(url).split('/').pop()!,JSON.parse(String(init?.body))]);return Response.json({ok:true})}
+  try {
+    const handler = createVerificationApi(mock as never,opts)
+    const get = await handler(new Request(base+'/api/telegram/verify?verify='+token))
+    assert.equal(get.status,200)
+    assert.doesNotMatch((await get.text()), /turnstile|telegram-proof/)
+    assert.doesNotMatch(get.headers.get('content-security-policy') || '', /cloudflare/)
+    const toy = joinClawTarget(hash)
+    assert.equal((await handler(make({initData:signed(56),toy}))).status,403)
+    assert.equal((await handler(make({initData:signed(55)+'&auth_date=123',toy}))).status,403)
+    assert.equal((await handler(make({initData:signed(55,1000),toy}))).status,403)
+    assert.equal((await handler(make({initData:signed(55),toy:'wrong'}))).status,422)
+    assert.equal(writes,0)
+    assert.equal((await handler(make({initData:signed(55),toy}))).status,200)
+    assert.deepEqual(args.slice(1),[['deleteMessage',{chat_id:'-1009',message_id:90}],['deleteMessage',{chat_id:'55',message_id:91}]])
+    assert.equal(args[0][0],'restrictChatMember')
+    assert.equal(welcome,1)
+  } finally {globalThis.fetch=oldFetch;if(oldActions==null)delete process.env.PLATFORM_TELEGRAM_ACTIONS;else process.env.PLATFORM_TELEGRAM_ACTIONS=oldActions}
 })

@@ -1,3 +1,4 @@
+import { respondToJoinButton, sendJoinPrivatePrompt } from './telegram-join-updates.server'
 import { telegramVerificationUrl } from '../../packages/plugin-groups/src/verification-origin.js'
 import { effectiveShopPrice as packageEffectiveShopPrice, shopMoney as packageShopMoney } from '@tgbotpress/plugin-shop/pricing.js'
 import type { Pool } from 'pg'
@@ -81,6 +82,11 @@ const verificationStartPredicate = [
   "AND trim(COALESCE(u.update_body #>> '{message,text}','')) ~* '^/start(@[a-z0-9_]+)?[[:space:]]+[a-z0-9]{64}$'",
   "AND EXISTS (SELECT 1 FROM t_telegram_verification v WHERE v.bot_rid=u.bot_rid AND v.token_hash=encode(digest(substring(trim(COALESCE(u.update_body #>> '{message,text}','')) from '[[:space:]]+([a-z0-9]{64})$'),'sha256'),'hex'))",
 ].join('\n')
+
+const joinVerificationEntryPredicate = [
+  "((u.update_body #>> '{callback_query,data}' ~ '^jv:[1-9][0-9]{0,17}$' AND u.update_body #>> '{callback_query,message,chat,type}' IN ('group','supergroup'))",
+  "OR (u.update_body #>> '{message,chat,type}'='private' AND trim(COALESCE(u.update_body #>> '{message,text}','')) ~* '^/start(@[a-z0-9_]+)?[[:space:]]+jv_[1-9][0-9]{0,17}$'))",
+].join(' ')
 
 const privateStartPredicate = [
   "u.update_body ? 'message' AND u.update_body #>> '{message,chat,type}'='private'",
@@ -392,7 +398,7 @@ const cloneProxyTokenClaimPredicate = [
   " AND ((w.master_bot_rid IS NOT NULL AND w.clone_proxy_order_rid=o.rid AND w.consumed_at IS NULL AND w.expires_at>now())",
   " OR ((w.master_bot_rid IS NULL OR (w.consumed_at IS NULL AND w.expires_at<=now())) AND trim(COALESCE(u.update_body #>> '{message,text}','')) ~ '^\\d{6,12}:[A-Za-z0-9_-]{20,}$')))",
 ].join('\n')
-const baseOtherClaimablePredicate = `(${disabledSecretMessagePredicate}) OR (${disabledSecretCallbackPredicate}) OR (${cloneProxyTokenClaimPredicate}) OR (${telegramExchangeRateClaimPredicate}) OR (${telegramEnergyBishuBindClaimPredicate}) OR (${telegramTradeStatisticsClaimPredicate}) OR (${telegramAdminActivationClaimPredicate}) OR (c.support_enabled=true AND (${supportCandidatePredicate})) OR (${verificationStartPredicate}) OR (${privateStartPredicate}) OR (${privateSharedIdPredicate}) OR (${bindASendNCallbackPredicate}) OR (${privateWalletBindCallbackPredicate}) OR (${privateWalletAddressReplyPredicate}) OR (${privateEnergyBishuReplyPredicate}) OR (${monitorWalletCallbackPredicate}) OR (${monitorWalletReplyPredicate}) OR (${disabledPluginKeyboardReplyPredicate}) OR (${bindASendNAddressReplyPredicate}) OR (${privateTronAddressPredicate}) OR (${privateEvmAddressPredicate}) OR (${privateBishuDirectPurchasePredicate}) OR (${privateTronHistoryCallbackPredicate}) OR (${privateTronApprovalCommandPredicate}) OR (${privateTronApprovalCallbackPredicate}) OR (${privateOkxC2cFilterCallbackPredicate}) OR (${privateEnergyBishuCallbackPredicate}) OR (${energyBishuPackageCallbackPredicate}) OR (${energyBalancePurchaseClaimPredicate}) OR (${energyBalancePurchaseReplyClaimPredicate}) OR (${trusteeshipMyAddressCallbackPredicate}) OR (${trusteeshipAddAddressCallbackPredicate}) OR (${trusteeshipDeleteAddressCallbackPredicate}) OR (${trusteeshipEnergySettingsCallbackPredicate}) OR (${trusteeshipCancelRechargeCallbackPredicate}) OR (${premiumWalletPayCallbackPredicate}) OR (${premiumCancelUnpaidCallbackPredicate}) OR (${premiumChooseAgainCallbackPredicate}) OR (${legacyEnergyFeeInfoCallbackPredicate}) OR (${energyPlatformPackageCallbackPredicate}) OR (${privateGoodsPurchaseCallbackPredicate}) OR (${privateGoodsSelectionCallbackPredicate}) OR (${privateGoodsPageCallbackPredicate}) OR (${trusteeshipRechargeCallbackPredicate}) OR (${trusteeshipSwapTrxCallbackPredicate}) OR (${trusteeshipMenuCallbackPredicate}) OR (${privateEnergyBishuToggleCallbackPredicate})`
+const baseOtherClaimablePredicate = `(${disabledSecretMessagePredicate}) OR (${disabledSecretCallbackPredicate}) OR (${cloneProxyTokenClaimPredicate}) OR (${telegramExchangeRateClaimPredicate}) OR (${telegramEnergyBishuBindClaimPredicate}) OR (${telegramTradeStatisticsClaimPredicate}) OR (${telegramAdminActivationClaimPredicate}) OR (c.support_enabled=true AND (${supportCandidatePredicate})) OR (${verificationStartPredicate}) OR (${joinVerificationEntryPredicate}) OR (${privateStartPredicate}) OR (${privateSharedIdPredicate}) OR (${bindASendNCallbackPredicate}) OR (${privateWalletBindCallbackPredicate}) OR (${privateWalletAddressReplyPredicate}) OR (${privateEnergyBishuReplyPredicate}) OR (${monitorWalletCallbackPredicate}) OR (${monitorWalletReplyPredicate}) OR (${disabledPluginKeyboardReplyPredicate}) OR (${bindASendNAddressReplyPredicate}) OR (${privateTronAddressPredicate}) OR (${privateEvmAddressPredicate}) OR (${privateBishuDirectPurchasePredicate}) OR (${privateTronHistoryCallbackPredicate}) OR (${privateTronApprovalCommandPredicate}) OR (${privateTronApprovalCallbackPredicate}) OR (${privateOkxC2cFilterCallbackPredicate}) OR (${privateEnergyBishuCallbackPredicate}) OR (${energyBishuPackageCallbackPredicate}) OR (${energyBalancePurchaseClaimPredicate}) OR (${energyBalancePurchaseReplyClaimPredicate}) OR (${trusteeshipMyAddressCallbackPredicate}) OR (${trusteeshipAddAddressCallbackPredicate}) OR (${trusteeshipDeleteAddressCallbackPredicate}) OR (${trusteeshipEnergySettingsCallbackPredicate}) OR (${trusteeshipCancelRechargeCallbackPredicate}) OR (${premiumWalletPayCallbackPredicate}) OR (${premiumCancelUnpaidCallbackPredicate}) OR (${premiumChooseAgainCallbackPredicate}) OR (${legacyEnergyFeeInfoCallbackPredicate}) OR (${energyPlatformPackageCallbackPredicate}) OR (${privateGoodsPurchaseCallbackPredicate}) OR (${privateGoodsSelectionCallbackPredicate}) OR (${privateGoodsPageCallbackPredicate}) OR (${trusteeshipRechargeCallbackPredicate}) OR (${trusteeshipSwapTrxCallbackPredicate}) OR (${trusteeshipMenuCallbackPredicate}) OR (${privateEnergyBishuToggleCallbackPredicate})`
 const otherClaimablePredicate = `(${baseOtherClaimablePredicate}) OR (${telegramCloneProxyClaimPredicate}) OR (${premiumPackageCallbackClaimPredicate})`
 const claimablePredicate = `${otherClaimablePredicate} OR (${privateCalculatorPredicate}) OR (${telegramKeyreplyClaimPredicate})`
 const editedPrivateCandidatePredicate = [
@@ -3306,6 +3312,24 @@ export async function syncTelegramSupportUpdates(options: { pool?: Database; fet
         handlerStartedAt: performance.now(),
       })
       try {
+        const joinCallback = item.update_body.callback_query
+        const joinStart = item.update_body.message
+        const joinRid = joinStart?.chat?.type === 'private' ? /^\/start(?:@[a-z0-9_]+)?\s+jv_([1-9][0-9]{0,17})$/iu.exec(textOf(joinStart))?.[1] : undefined
+        if (joinCallback && /^jv:[1-9][0-9]{0,17}$/.test(joinCallback.data ?? '')) {
+          await respondToJoinButton(pool, fetcher, item.bot_rid, joinCallback)
+          await processed(pool, item.rid, owner)
+          count++
+          continue
+        }
+        if (joinRid && joinStart && !joinStart.from?.is_bot && joinStart.from?.id != null && String(joinStart.chat.id) === String(joinStart.from.id)) {
+          const token = await botTokenFor(pool, item.bot_rid)
+          const userId = String(joinStart.from.id)
+          const sent = await sendJoinPrivatePrompt(pool as Pick<Pool,'query'|'connect'>, fetcher, item.bot_rid, token, joinRid, userId)
+          if (!sent) await tg(fetcher, token, 'sendMessage', {chat_id:userId,text:'该入群验证已完成、失效，或不属于当前 Telegram 账号。'})
+          await processed(pool, item.rid, owner)
+          count++
+          continue
+        }
         const disabledSecretMessage = item.update_body.message ?? item.update_body.edited_message
         const disabledSecretCallback = item.update_body.callback_query
         const disabledSecretText = disabledSecretCallback?.data ?? (disabledSecretMessage?.chat?.type === 'private' ? textOf(disabledSecretMessage) : null)
