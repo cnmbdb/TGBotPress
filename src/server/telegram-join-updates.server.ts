@@ -46,11 +46,13 @@ export async function isSameTelegramAdmission(pool: Pick<Database,'query'>, botR
       AND (
         (v.join_update_id=$4 AND (v.status<>'pending' OR (v.expires_at>now() AND v.verification_message_id IS NOT NULL)))
         OR (
-          $6 IN ('member','service') AND v.status IN ('processing','verified')
+          $6 IN ('member','service') AND (v.status IN ('processing','verified') OR (v.status='pending' AND v.join_admission_started_at IS NOT NULL AND v.expires_at>now()))
           AND (
             (v.verification_type='join_request' AND (v.join_update_id IS NULL OR v.join_update_id<$4)
               AND $5::timestamptz BETWEEN COALESCE(v.verified_at,v.update_time) - interval '8 seconds'
                                       AND COALESCE(v.verified_at,v.update_time) + interval '20 seconds')
+            OR (v.verification_type='join_member' AND v.join_event_source='request' AND v.join_update_id<$4
+              AND $5::timestamptz BETWEEN v.join_admission_started_at - interval '5 seconds' AND v.join_admission_started_at + interval '25 seconds')
             OR (v.verification_type='join_member' AND v.join_event_source IN ('member','service') AND v.join_event_source<>$6
               AND $5::timestamptz BETWEEN v.join_event_at - interval '2 seconds' AND v.join_event_at + interval '2 seconds')
           )
@@ -225,25 +227,33 @@ export function joinPrivateToken(botToken: string, botRid: number, rid: string) 
   return createHmac('sha256', botToken).update(`tgbotpress:join-private:${botRid}:${rid}`).digest('hex')
 }
 
-async function createJoinVerification(pool: Database, event: JoinEvent, botRid: number, timeoutSeconds: number, userChatId: string, botToken: string, identity: ReturnType<typeof joinEventIdentity>) {
-  let token = randomBytes(32).toString('hex')
+async function createJoinVerification(pool: Database, event: JoinEvent, botRid: number, timeoutSeconds: number, botToken: string, identity: ReturnType<typeof joinEventIdentity>) {
   const hash = (value: string) => createHash('sha256').update(value).digest('hex')
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['join-verification:' + botRid + ':' + event.chatId + ':' + event.userId])
     if (identity && await isSameTelegramAdmission(client,botRid,event,identity)) { await client.query('COMMIT'); return null }
-    const existing = await client.query("SELECT rid FROM t_telegram_verification WHERE bot_rid=$1 AND chat_id=$2 AND user_id=$3 AND verification_type=$4 AND (status='processing' OR (status='pending' AND expires_at>now() AND verification_message_id IS NOT NULL)) ORDER BY rid DESC LIMIT 1", [botRid,event.chatId,event.userId,event.kind])
-    if (existing.rows[0]) { await client.query('COMMIT'); return null }
-    await client.query("UPDATE t_telegram_verification SET status='replaced',update_time=now() WHERE bot_rid=$1 AND chat_id=$2 AND user_id=$3 AND verification_type=$4 AND status='pending' AND verification_message_id IS NULL", [botRid,event.chatId,event.userId,event.kind])
-    const created = await client.query<{rid:string}>("INSERT INTO t_telegram_verification(token_hash,bot_rid,chat_id,user_id,user_chat_id,verification_type,status,expires_at,create_time,update_time,join_update_id,join_event_at,join_event_source) VALUES($1,$2,$3,$4,$5,$6,'pending',now()+($7::text||' seconds')::interval,now(),now(),$8,$9,$10) RETURNING rid::text", [hash(token),botRid,event.chatId,event.userId,userChatId,event.kind,Math.max(60,timeoutSeconds),identity?.id??null,identity?.time??null,identity?.source??null])
-    const rid = created.rows[0].rid
-    if (event.kind === 'join_member') {
-      token = joinPrivateToken(botToken, botRid, rid)
-      await client.query('UPDATE t_telegram_verification SET token_hash=$2 WHERE rid=$1', [rid, hash(token)])
+    const existing = await client.query<{rid:string; delivery_pending:boolean; admission_started:boolean; mute_applied:boolean}>(
+      `SELECT rid::text,verification_message_id IS NULL AS delivery_pending,
+        join_admission_started_at IS NOT NULL AS admission_started,join_mute_applied_at IS NOT NULL AS mute_applied
+        FROM t_telegram_verification WHERE bot_rid=$1 AND chat_id=$2 AND user_id=$3 AND verification_type='join_member'
+          AND (status='processing' OR (status='pending' AND expires_at>now()
+            AND (verification_message_id IS NOT NULL OR join_update_id=$4)))
+        ORDER BY rid DESC LIMIT 1`, [botRid,event.chatId,event.userId,identity?.id??null])
+    const prior=existing.rows[0]
+    if (prior) {
+      await client.query('COMMIT')
+      return prior.delivery_pending ? {rid:prior.rid,admissionStarted:prior.admission_started,muteApplied:prior.mute_applied} : null
     }
+    const created = await client.query<{rid:string}>(
+      `INSERT INTO t_telegram_verification(token_hash,bot_rid,chat_id,user_id,user_chat_id,verification_type,status,expires_at,create_time,update_time,join_update_id,join_event_at,join_event_source,join_speech_state)
+        VALUES($1,$2,$3,$4,$4,'join_member','pending',now()+($5::text||' seconds')::interval,now(),now(),$6,$7,$8,'unconfirmed') RETURNING rid::text`,
+      [hash(randomBytes(32).toString('hex')),botRid,event.chatId,event.userId,Math.max(60,timeoutSeconds),identity?.id??null,identity?.time??null,identity?.source??null])
+    const rid=created.rows[0].rid
+    await client.query('UPDATE t_telegram_verification SET token_hash=$2 WHERE rid=$1', [rid, hash(joinPrivateToken(botToken,botRid,rid))])
     await client.query('COMMIT')
-    return { rid, token }
+    return {rid,admissionStarted:false,muteApplied:false}
   } catch (error) {
     await client.query('ROLLBACK')
     throw error
@@ -317,33 +327,45 @@ function thresholdLabel(seconds: number) {
   return labels[seconds] || `${Math.max(1, Math.ceil(seconds / 86400))}天`
 }
 
+function isChatMember(result: Record<string, unknown>) {
+  return ['creator','administrator','member'].includes(String(result.status)) || (result.status==='restricted' && result.is_member===true)
+}
 async function sendJoinVerification(pool: Database, fetcher: typeof fetch, botRid: number, bot: { bot_token:string; bot_username:string|null }, event: JoinEvent, timeoutSeconds: number, identity: ReturnType<typeof joinEventIdentity>, reason = '') {
   if (!telegramVerificationUrl('')) throw new Error('verification_origin_not_configured')
-  const userChatId = event.userChatId || event.userId
-  const created = await createJoinVerification(pool,event,botRid,timeoutSeconds,userChatId,bot.bot_token,identity)
+  const created = await createJoinVerification(pool,event,botRid,timeoutSeconds,bot.bot_token,identity)
   if (!created) return false
-  const {rid, token} = created
-  const verifyUrl = telegramVerificationUrl(token)!
-  const challengeChat = event.kind==='join_request' ? userChatId : event.chatId
-  if(event.kind==='join_member') {
-    const permissions={can_send_messages:false,can_send_audios:false,can_send_documents:false,can_send_photos:false,can_send_videos:false,can_send_video_notes:false,can_send_voice_notes:false,can_send_polls:false,can_send_other_messages:false,can_add_web_page_previews:false,can_react_to_messages:false,can_change_info:false,can_invite_users:false,can_pin_messages:false,can_manage_topics:false}
-    await telegramCall(fetcher,bot.bot_token,'restrictChatMember',{chat_id:event.chatId,user_id:event.userId,permissions,use_independent_chat_permissions:true})
+  const {rid} = created
+  const member = {chat_id:event.chatId,user_id:event.userId}
+  if (event.kind==='join_request' && !created.muteApplied) {
+    // Check both rights before admitting an applicant; approval and restriction are separate Telegram calls.
+    const botMember=await telegramRead(fetcher,bot.bot_token,'getChatMember',{chat_id:event.chatId,user_id:bot.bot_token.split(':',1)[0]})
+    if (botMember.status!=='creator' && (botMember.status!=='administrator' || botMember.can_restrict_members!==true || botMember.can_invite_users!==true)) throw new Error('telegram_join_bot_permissions_missing')
+    let alreadyAdmitted=false
+    if (created.admissionStarted) {
+      const current=await telegramRead(fetcher,bot.bot_token,'getChatMember',member)
+      alreadyAdmitted=isChatMember(current)
+    }
+    if (!alreadyAdmitted) {
+      await pool.query("UPDATE t_telegram_verification SET join_admission_started_at=now(),update_time=now() WHERE rid=$1 AND status='pending'",[rid])
+      await telegramCall(fetcher,bot.bot_token,'approveChatJoinRequest',member)
+    }
   }
-  const button=event.kind==='join_request'
-    ? {text:'打开验证',web_app:{url:verifyUrl}}
-    : {text:'前往机器人私聊验证',callback_data:'jv:'+rid}
+  if (!created.muteApplied) {
+    const current=await telegramRead(fetcher,bot.bot_token,'getChatMember',member)
+    if (!isChatMember(current)) throw new Error('telegram_join_member_not_admitted')
+    // Respect a restriction already set by a different administrator. A new captcha must not replace it.
+    if (current.status!=='restricted') {
+      const permissions={can_send_messages:false,can_send_audios:false,can_send_documents:false,can_send_photos:false,can_send_videos:false,can_send_video_notes:false,can_send_voice_notes:false,can_send_polls:false,can_send_other_messages:false,can_add_web_page_previews:false,can_react_to_messages:false,can_edit_tag:false,can_change_info:false,can_invite_users:false,can_pin_messages:false,can_manage_topics:false}
+      await telegramCall(fetcher,bot.bot_token,'restrictChatMember',{...member,permissions,use_independent_chat_permissions:true})
+      await pool.query("UPDATE t_telegram_verification SET join_mute_applied_at=now(),update_time=now() WHERE rid=$1 AND status='pending'",[rid])
+    }
+  }
+  const button={text:'前往机器人私聊验证',callback_data:'jv:'+rid}
   const safeName=escapeHtml(event.displayName||'新成员')
-  const text=event.kind==='join_member'
-    ? '<a href="tg://user?id='+event.userId+'">'+safeName+'</a>，'+(reason?escapeHtml(reason)+'，':'')+'请在 '+Math.max(1,Math.ceil(timeoutSeconds/60))+' 分钟内完成人机验证。'
-    : safeName+'，'+(reason?escapeHtml(reason)+'，':'')+'请在 '+Math.max(1,Math.ceil(timeoutSeconds/60))+' 分钟内完成人机验证。'
-  const response=await fetcher('https://api.telegram.org/bot'+bot.bot_token+'/sendMessage',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chat_id:challengeChat,text,parse_mode:'HTML',reply_markup:{inline_keyboard:[[button]]},protect_content:true}),signal:AbortSignal.timeout(10_000)})
-  const payload=await response.json().catch(()=>null) as {ok?:boolean;result?:{message_id?:number}}|null
-  if(!response.ok||payload?.ok!==true||!payload.result?.message_id) throw new Error('telegram_verification_prompt_failed')
-  await pool.query("UPDATE t_telegram_verification SET verification_message_id=$2,update_time=now() WHERE rid=$1 AND status='pending'",[rid,payload.result.message_id])
-  if (event.kind === 'join_member') {
-    // Telegram refuses unsolicited DMs until the user starts the bot. The group button remains the fallback.
-    try { await sendJoinPrivatePrompt(pool,fetcher,botRid,bot.bot_token,rid,event.userId) } catch { /* Private chat not yet available. */ }
-  }
+  const text='<a href="tg://user?id='+event.userId+'">'+safeName+'</a>，'+(reason?escapeHtml(reason)+'，':'')+'请在 '+Math.max(1,Math.ceil(timeoutSeconds/60))+' 分钟内完成人机验证。'
+  const sent=await telegramRead(fetcher,bot.bot_token,'sendMessage',{chat_id:event.chatId,text,parse_mode:'HTML',reply_markup:{inline_keyboard:[[button]]},protect_content:true})
+  if (!numericId(sent.message_id)) throw new Error('telegram_verification_prompt_failed')
+  await pool.query("UPDATE t_telegram_verification SET verification_message_id=$2,update_time=now() WHERE rid=$1 AND status='pending'",[rid,sent.message_id])
   return true
 }
 
@@ -440,7 +462,7 @@ export async function syncTelegramJoinUpdates(options: {
                 const reasons=await joinScreeningReasons(pool,fetcher,bot.bot_token,settings,event)
                 if(settings.join_captcha_enabled||reasons.length) {
                   const sent = await sendJoinVerification(pool,fetcher,update.bot_rid,bot,event,Number(settings.verification_timeout_seconds)||180,identity,reasons.join('、'))
-                  if (sent) await pool.query("INSERT INTO t_telegram_moderation_log(bot_rid,chat_id,user_id,event_type,action,score,reasons,content_preview,create_time) VALUES($1,$2,$3,$4,'pending',0,$5,$6,now())",[update.bot_rid,event.chatId,event.userId,event.kind==='join_request'?'join_request_verification_started':'join_member_verification_started',reasons.join('、')||'群组已启用全部成员入群验证',`验证时限 ${Math.max(1,Math.ceil((Number(settings.verification_timeout_seconds)||180)/60))} 分钟`])
+                  if (sent) await pool.query("INSERT INTO t_telegram_moderation_log(bot_rid,chat_id,user_id,event_type,action,score,reasons,content_preview,create_time) VALUES($1,$2,$3,$4,'pending',0,$5,$6,now())",[update.bot_rid,event.chatId,event.userId,'join_member_verification_started',reasons.join('、')||'群组已启用全部成员入群验证',`验证时限 ${Math.max(1,Math.ceil((Number(settings.verification_timeout_seconds)||180)/60))} 分钟`])
                   continue
                 }
               }

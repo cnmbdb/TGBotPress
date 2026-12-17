@@ -155,7 +155,7 @@ test('does not send a configured welcome when no active welcome reply exists', a
 })
 
 
-test('creates a private verification prompt instead of approving a captcha-enabled join request', async () => {
+test('admits, mutes, and posts a group button without unsolicited private verification', async () => {
   process.env.PLATFORM_ORIGIN = 'https://admin.example.test'
   process.env.WEBHOOK_PUBLIC_ORIGIN = 'https://webhook.example.test'
   const calls: Array<{ method: string; payload: Record<string, unknown> }> = []
@@ -175,15 +175,25 @@ test('creates a private verification prompt instead of approving a captcha-enabl
   } as never
   const result = await syncTelegramJoinUpdates({ pool, enabled: true, fetcher: async (input, init) => {
     calls.push({ method: String(input).split('/').pop() || '', payload: JSON.parse(String(init?.body || '{}')) })
+    const last=calls.at(-1)!
+    if (last.method==='getChatMember') return Response.json({ok:true,result:last.payload.user_id==='12345'?{status:'administrator',can_restrict_members:true,can_invite_users:true}:{status:'member'}})
     return Response.json({ ok: true, result: { message_id: 88 } })
   } })
   assert.deepEqual(result, { skipped: false, processed: 1, failed: 0 })
-  assert.deepEqual(calls.map(call => call.method), ['sendMessage'])
-  assert.equal(calls[0].payload.chat_id, '66')
-  assert.equal((calls[0].payload.reply_markup as { inline_keyboard: Array<Array<{ web_app?: { url: string } }>> }).inline_keyboard[0][0].web_app?.url.startsWith('https://webhook.example.test/api/telegram/verify?verify='), true)
+  assert.deepEqual(calls.map(call => call.method), ['getChatMember','approveChatJoinRequest','getChatMember','restrictChatMember','sendMessage'])
+  assert.equal(calls[4].payload.chat_id, '-1008')
+  assert.deepEqual(calls[4].payload.reply_markup,{inline_keyboard:[[{text:'前往机器人私聊验证',callback_data:'jv:91'}]]})
   const insert = sqlCalls.find(call => call.sql.startsWith('INSERT INTO t_telegram_verification'))
   assert.ok(insert)
-  assert.equal(insert.values?.[4], '66')
+  assert.equal(insert.values?.[3], '55')
+
+  const denied: string[] = []
+  const refused = await syncTelegramJoinUpdates({pool,enabled:true,logger:{error(){}},fetcher:async input=>{
+    denied.push(String(input).split('/').pop()!)
+    return Response.json({ok:true,result:{status:'administrator',can_restrict_members:false,can_invite_users:true}})
+  }})
+  assert.deepEqual(refused,{skipped:false,processed:0,failed:1})
+  assert.deepEqual(denied,['getChatMember'])
 })
 
 test('restricts a new member before sending the group verification prompt', async () => {
@@ -207,11 +217,11 @@ test('restricts a new member before sending the group verification prompt', asyn
     const method = String(input).split('/').pop() || ''
     calls.push(method)
     if (method === 'sendMessage') messages.push(JSON.parse(String(init?.body)))
-    return Response.json({ ok: true, result: { message_id: 89, total_count: 0 } })
+    return Response.json({ ok: true, result: { message_id: 89, total_count: 0, status:'member' } })
   } })
   assert.deepEqual(result, { skipped: false, processed: 1, failed: 0 })
   assert.ok(claimSql.includes("update_body ? 'chat_member'"))
-  assert.deepEqual(calls, ['getUserProfilePhotos', 'restrictChatMember', 'sendMessage'])
+  assert.deepEqual(calls, ['getUserProfilePhotos','getChatMember','restrictChatMember','sendMessage'])
   assert.deepEqual((messages[0] as any).reply_markup.inline_keyboard[0][0],{text:'前往机器人私聊验证',callback_data:'jv:91'})
 })
 
@@ -240,11 +250,11 @@ test('screens new members without usernames even when full join captcha is disab
   } as never
   const result = await syncTelegramJoinUpdates({ pool, enabled: true, fetcher: async (input, init) => {
     calls.push({ method: String(input).split('/').pop() || '', payload: JSON.parse(String(init?.body || '{}')) })
-    return Response.json({ ok: true, result: { message_id: 90 } })
+    return Response.json({ ok: true, result: { message_id: 90,status:'member' } })
   } })
   assert.deepEqual(result, { skipped: false, processed: 1, failed: 0 })
-  assert.deepEqual(calls.map(call => call.method), ['restrictChatMember', 'sendMessage'])
-  assert.match(String(calls[1].payload.text), /用户无 Telegram 用户名/)
+  assert.deepEqual(calls.map(call => call.method), ['getChatMember','restrictChatMember','sendMessage'])
+  assert.match(String(calls[2].payload.text), /用户无 Telegram 用户名/)
 })
 
 test('declines a join request whose profile matches high-risk ad terms', async () => {

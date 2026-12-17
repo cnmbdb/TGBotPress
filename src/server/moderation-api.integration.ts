@@ -33,7 +33,7 @@ for(const sql of [
  'CREATE TABLE t_telegram_bot_keyboard(rid int PRIMARY KEY,keyboard_name text,keyboard_icon_custom_emoji_id text,keyboard_style text,keyboard_type int,inline_type int,keyboard_value text,status int,seq_sn int)',
 "CREATE TABLE t_telegram_moderated_member(rid bigserial PRIMARY KEY,bot_rid int,chat_id bigint,user_id bigint,action varchar(30),restricted_until timestamp,status varchar(20),update_time timestamp)"
 ])await pool.query(sql)
-for (const name of ['006-platform-telegram-inbox.sql','050-telegram-join-event-identity.sql']) {
+for (const name of ['006-platform-telegram-inbox.sql','050-telegram-join-event-identity.sql','051-telegram-join-admission-release.sql']) {
   await pool.query(await readFile(new URL('../../migrations/'+name, import.meta.url),'utf8'))
 }
 await pool.query("INSERT INTO t_sys_config(config_key,config_val) VALUES('license_activation','{\"auth_code\":\"fixture\"}')")
@@ -48,7 +48,7 @@ await pool.query("INSERT INTO t_telegram_bot(rid,bot_username,bot_admin_username
 await pool.query("INSERT INTO t_telegram_bot_group(rid,bot_rid,group_type,tg_groupid,tg_groupusername,tg_groupnickname,status,is_admin,follow_count) VALUES(17,7,'supergroup',-1001234567890,'test_group','Test Group',1,'Y',5)")
 const {moderationApi}=await import('./moderation-api.server')
 const {publicTelegramVerificationApi}=await import('./moderation-verification-api.server')
-const {syncTelegramJoinUpdates}=await import('./telegram-join-updates.server')
+const {syncTelegramJoinUpdates,respondToJoinButton,sendJoinPrivatePrompt}=await import('./telegram-join-updates.server')
 async function call(method='GET',body?:unknown,origin='https://moderation.test'){const headers:Record<string,string>={cookie:'tg_platform_session='+token};let requestBody:BodyInit|undefined;if(method==='POST'){headers.origin=origin;headers['content-type']='application/json';requestBody=JSON.stringify(body)}const response=await moderationApi(new Request('https://moderation.test/api/moderation',{method,headers,body:requestBody}));return{response,data:await response.json() as Record<string,any>}}
 const group={action:'save_group',bot_rid:7,tg_groupid:'-1001234567890',join_captcha_enabled:true,group_moderation_enabled:true,block_forwarded_messages:true,no_avatar_captcha_enabled:true,no_username_captcha_enabled:false,new_account_captcha_enabled:true,new_account_max_age_seconds:86400,ad_keywords:'spam, giveaway',ad_keywords_auto_upload:false,ad_keywords_auto_sync:false,ad_action:'restrict',ad_restrict_duration_minutes:10,verification_timeout_seconds:180,ad_verification_timeout_minutes:30,rate_limit_count:6,rate_limit_window_seconds:10}
 try{
@@ -103,33 +103,54 @@ try{
     assert.deepEqual(result,{skipped:false,processed:1,failed:0})
   }
   let exerciseInFlight=true
+  const muted=new Set<string>()
+  const botToken='12345:Abcdefghijklmnopqrstuvwxyz_123'
+  const memberDetails={first_name:'新成员',username:'new_member'}
   globalThis.fetch=async(input,init)=>{
    const method=String(input).split('/').pop()||'',payload=JSON.parse(String(init?.body||'{}'))
    calls.push({method,payload})
+   if(method==='restrictChatMember') { if(payload.permissions?.can_send_messages===true)muted.delete(String(payload.user_id));else muted.add(String(payload.user_id)) }
    if(method==='approveChatJoinRequest' && exerciseInFlight){
     exerciseInFlight=false
     await enqueue(joinNotice(120,approvalTime,902))
     await worker()
    }
-   return method==='getChatMember'?Response.json({ok:true,result:{user:{first_name:'新成员',username:'new_member'}}}):Response.json({ok:true,result:{message_id:901}})
+   if(method==='approveChatJoinRequest' && String(payload.user_id)==='905') {
+    await enqueue(joinNotice(301,approvalTime,905));await worker()
+   }
+   if(method==='getChatMember') {
+    if(String(payload.user_id)==='12345') return Response.json({ok:true,result:{status:'administrator',can_restrict_members:true,can_invite_users:true}})
+    return Response.json({ok:true,result:muted.has(String(payload.user_id))
+     ? {status:'restricted',is_member:true,until_date:0,can_send_messages:false,can_send_photos:false,can_send_other_messages:false,user:memberDetails}
+     : {status:'member',user:memberDetails}})
+   }
+   if(method==='getChat') return Response.json({ok:true,result:{permissions:{can_send_messages:true}}})
+   return Response.json({ok:true,result:{message_id:901}})
+
   }
   async function verify(type:'join_request'|'join_member',userId:number){
    const rawToken=randomBytes(32).toString('hex'),tokenHash=digest(rawToken)
+   if(type==='join_member')muted.add(String(userId))
    await pool.query("INSERT INTO t_telegram_verification(token_hash,bot_rid,chat_id,user_id,user_chat_id,verification_type,status,expires_at,create_time,update_time) VALUES($1,7,-1001234567890,$2,$2,$3,'pending',now()+interval '15 minutes',now(),now())",[tokenHash,userId,type])
    await pool.query('UPDATE t_telegram_verification SET verification_message_id=110,mini_app_message_id=111,join_update_id=$2,join_event_at=to_timestamp($3),join_event_source=$4 WHERE token_hash=$1',[tokenHash,userId===902 ? 110 : 200,approvalTime,type==='join_request' ? 'request' : 'member'])
-   const url='https://webhook.moderation.test/api/telegram/verify?verify='+rawToken,show=await publicTelegramVerificationApi(new Request(url)),session=show.headers.get('set-cookie')?.split(';')[0]
+   await complete('https://webhook.moderation.test/api/telegram/verify?verify='+rawToken,userId)
+  }
+  async function complete(url:string,userId:number){
+   const tokenHash=digest(new URL(url).searchParams.get('verify')!)
+   const show=await publicTelegramVerificationApi(new Request(url)),session=show.headers.get('set-cookie')?.split(';')[0]
    assert.ok(session)
    const initData=new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)),user:JSON.stringify({id:userId})})
    const key=createHmac('sha256','WebAppData').update('12345:Abcdefghijklmnopqrstuvwxyz_123').digest()
    initData.set('hash',createHmac('sha256',key).update(Array.from(initData,([k,v])=>k+'='+v).join('\n')).digest('hex'))
    const completed=await publicTelegramVerificationApi(new Request(url,{method:'POST',headers:{origin:'https://webhook.moderation.test','content-type':'application/json','x-csrf-token':'native-verification',cookie:session!},body:JSON.stringify({initData:initData.toString(),toy:joinClawTarget(tokenHash)})}))
    assert.equal(completed.status,200)
+   assert.equal((await completed.json()).speech,'allowed')
   }
   try{
    await verify('join_request',902)
-   assert.deepEqual(calls.map(call=>call.method),['approveChatJoinRequest','deleteMessage','deleteMessage','getChatMember','sendMessage'])
-   assert.equal(calls[4].payload.chat_id,'-1001234567890')
-   assert.equal(calls[4].payload.text,'欢迎 新成员 加入群组！\n用户：@new_member\n欢迎加入')
+   assert.deepEqual(calls.map(call=>call.method),['approveChatJoinRequest','getChatMember','getChat','deleteMessage','deleteMessage','getChatMember','sendMessage'])
+   assert.equal(calls[6].payload.chat_id,'-1001234567890')
+   assert.equal(calls[6].payload.text,'欢迎 新成员 加入群组！\n用户：@new_member\n欢迎加入')
    calls.length=0
    // Telegram may deliver either form of notice after approval; in particular the
    // service message does not carry via_join_request.
@@ -146,11 +167,32 @@ try{
    calls.length=0
    await pool.query('DELETE FROM t_telegram_bot_keyreply WHERE bot_rid=7')
    await verify('join_member',903)
-   assert.deepEqual(calls.map(call=>call.method),['restrictChatMember','deleteMessage','deleteMessage'])
-   assert.deepEqual(calls.slice(1).map(c=>c.payload),[{chat_id:'-1001234567890',message_id:'110'},{chat_id:'903',message_id:'111'}])
+   assert.deepEqual(calls.map(call=>call.method),['getChatMember','restrictChatMember','getChatMember','getChat','deleteMessage','deleteMessage'])
+   assert.deepEqual(calls.slice(-2).map(c=>c.payload),[{chat_id:'-1001234567890',message_id:'110'},{chat_id:'903',message_id:'111'}])
    calls.length=0
    await enqueue(joinNotice(201,approvalTime+1,903));await worker()
    assert.equal(calls.length,0)
+   await enqueue({update_id:300,chat_join_request:{chat,date:approvalTime,user_chat_id:999,from:{id:905,first_name:'Applicant',username:'new_user'}}})
+   await worker()
+   assert.equal(muted.has('905'),true)
+   assert.deepEqual(calls.filter(x=>!['getUserProfilePhotos','getChatMember'].includes(x.method)).map(x=>x.method),['approveChatJoinRequest','restrictChatMember','sendMessage'])
+   const groupPrompt=calls.at(-1)!
+   assert.equal(groupPrompt.payload.chat_id,String(chat.id))
+   assert.equal(groupPrompt.payload.reply_markup.inline_keyboard[0][0].text,'前往机器人私聊验证')
+   const rid=groupPrompt.payload.reply_markup.inline_keyboard[0][0].callback_data.split(':')[1]
+   calls.length=0
+   await respondToJoinButton(pool,globalThis.fetch,7,{id:'not-owner',data:'jv:'+rid,from:{id:906},message:{chat,message_id:901}})
+   assert.equal(calls.at(-1)?.payload.show_alert,true)
+   await respondToJoinButton(pool,globalThis.fetch,7,{id:'owner',data:'jv:'+rid,from:{id:905},message:{chat,message_id:901}})
+   assert.equal(calls.at(-1)?.payload.url,'https://t.me/bot_seven?start=jv_'+rid)
+   assert.equal(await sendJoinPrivatePrompt(pool,globalThis.fetch,7,botToken,rid,'905'),true)
+   assert.equal(calls.at(-1)?.payload.chat_id,'905')
+   const privateUrl=calls.at(-1)?.payload.reply_markup.inline_keyboard[0][0].web_app.url
+   calls.length=0
+   await complete(privateUrl,905)
+   assert.equal(muted.has('905'),false)
+   assert.deepEqual(calls.map(x=>x.method),['getChatMember','restrictChatMember','getChatMember','getChat','deleteMessage','deleteMessage'])
+   assert.equal((await pool.query("SELECT count(*)::int AS n FROM t_telegram_verification WHERE bot_rid=7 AND user_id=905")).rows[0].n,1)
   }finally{globalThis.fetch=previousFetch;if(previousActions==null)delete process.env.PLATFORM_TELEGRAM_ACTIONS;else process.env.PLATFORM_TELEGRAM_ACTIONS=previousActions}
  })
  }finally{await pool.end()}

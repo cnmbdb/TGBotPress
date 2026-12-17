@@ -70,7 +70,7 @@ test('verification page stays public, while POST rejects wrong origin or unverif
 
 test('join claw needs no Turnstile and releases only the signed Telegram user; removes the two exact prompts', async () => {
   const botToken = '12345:test-only-token'
-  const row = {rid:31,bot_rid:4,chat_id:'-1009',user_id:'55',user_chat_id:'55',verification_type:'join_member',status:'pending',expires_at:new Date(Date.now()+60000),verification_message_id:90,mini_app_message_id:91}
+  const row = {rid:31,bot_rid:4,chat_id:'-1009',user_id:'55',user_chat_id:'55',verification_type:'join_member',status:'pending',expires_at:new Date(Date.now()+60000),verification_message_id:90,mini_app_message_id:91,join_mute_applied_at:new Date(),join_speech_state:'unconfirmed'}
   const args: Array<[string,unknown]> = []
   let writes = 0, welcome = 0
   const signed = (id: number, age = 0) => {
@@ -83,6 +83,7 @@ test('join claw needs no Turnstile and releases only the signed Telegram user; r
   const opts = {origin:() => base,path:'/api/telegram/verify',siteKey:() => undefined,verify:async () => {throw Error('join must not contact Turnstile')}}
   const query = async (sql: string) => {
     if(sql.startsWith('SELECT bot_token')) return {rows:[{bot_token:botToken}]}
+    if(sql.includes('FROM t_telegram_moderated_member')) return {rows:externalMute ? [{check:1}] : []}
     if(sql.includes('FROM t_telegram_verification')) return {rows:[row]}
     return {rows:[]}
   }
@@ -91,9 +92,17 @@ test('join claw needs no Turnstile and releases only the signed Telegram user; r
     cookie:()=>'',digest:()=>hash,equalTokens:(a:string,b:string)=>a===b,isToken:(v:unknown)=>v===token,
     sendVerifiedJoinNotification:async()=>{welcome++;return false}
   }
+  let muted=true, groupCanSpeak=true, externalMute=false
   const oldActions=process.env.PLATFORM_TELEGRAM_ACTIONS, oldFetch=globalThis.fetch
   process.env.PLATFORM_TELEGRAM_ACTIONS='true'
-  globalThis.fetch=async (url,init)=>{args.push([String(url).split('/').pop()!,JSON.parse(String(init?.body))]);return Response.json({ok:true})}
+  globalThis.fetch=async (url,init)=>{
+    const method=String(url).split('/').pop()!
+    args.push([method,JSON.parse(String(init?.body))])
+    if(method==='getChatMember')return Response.json({ok:true,result:muted?{status:'restricted',is_member:true,can_send_messages:false,can_send_photos:false,can_send_other_messages:false,until_date:0}:{status:'member'}})
+    if(method==='getChat')return Response.json({ok:true,result:{permissions:{can_send_messages:groupCanSpeak}}})
+    if(method==='restrictChatMember')muted=false
+    return Response.json({ok:true})
+  }
   try {
     const handler = createVerificationApi(mock as never,opts)
     const get = await handler(new Request(base+'/api/telegram/verify?verify='+token))
@@ -106,9 +115,17 @@ test('join claw needs no Turnstile and releases only the signed Telegram user; r
     assert.equal((await handler(make({initData:signed(55,1000),toy}))).status,403)
     assert.equal((await handler(make({initData:signed(55),toy:'wrong'}))).status,422)
     assert.equal(writes,0)
-    assert.equal((await handler(make({initData:signed(55),toy}))).status,200)
-    assert.deepEqual(args.slice(1),[['deleteMessage',{chat_id:'-1009',message_id:90}],['deleteMessage',{chat_id:'55',message_id:91}]])
-    assert.equal(args[0][0],'restrictChatMember')
+    const passed=await handler(make({initData:signed(55),toy}))
+    assert.equal(passed.status,200)
+    assert.equal((await passed.json()).speech,'allowed')
+    assert.deepEqual(args.slice(-2),[['deleteMessage',{chat_id:'-1009',message_id:90}],['deleteMessage',{chat_id:'55',message_id:91}]])
+    assert.deepEqual(args.slice(0,4).map(([method])=>method),['getChatMember','restrictChatMember','getChatMember','getChat'])
     assert.equal(welcome,1)
+    args.length=0; muted=false; groupCanSpeak=false
+    assert.equal((await (await handler(make({initData:signed(55),toy}))).json()).speech,'group_read_only')
+    assert.equal(args.some(([method])=>method==='restrictChatMember'),false)
+    args.length=0; muted=true; externalMute=true
+    assert.equal((await (await handler(make({initData:signed(55),toy}))).json()).speech,'member_restricted')
+    assert.equal(args.some(([method])=>method==='restrictChatMember'),false)
   } finally {globalThis.fetch=oldFetch;if(oldActions==null)delete process.env.PLATFORM_TELEGRAM_ACTIONS;else process.env.PLATFORM_TELEGRAM_ACTIONS=oldActions}
 })
