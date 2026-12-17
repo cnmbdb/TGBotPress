@@ -48,6 +48,7 @@ export declare function createGroupUpdates(host: GroupUpdatesHost): {
         shouldContinue?: () => boolean;
         logger?: Pick<Console, "error">;
         batchSize?: number;
+        discover?: boolean;
     }) => Promise<{
         skipped: boolean;
         processed: number;

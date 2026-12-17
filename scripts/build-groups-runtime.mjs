@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 const repo = fileURLToPath(new URL('../',import.meta.url))
 const source = join(repo,'packages/plugin-groups/src')
-const targets = ['join-runtime','verification-api']
+const targets = ['join-runtime','verification-api','group-discovery','group-updates','group-api']
 const declarations = await mkdtemp(join(tmpdir(),'groups-runtime-dts-'))
 try {
   for(const name of targets) await build({entryPoints:[join(source,name+'.source.ts')],outfile:join(source,name+'.js'),format:'esm',platform:'node',target:'es2022',logLevel:'warning'})

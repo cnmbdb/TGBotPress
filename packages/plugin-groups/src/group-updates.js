@@ -1,3 +1,4 @@
+import { syncObservedTelegramGroups } from "./group-discovery.js";
 function createGroupUpdates(host) {
   const { db, scanRecentGroupMessages, telegramCalculatorReply, handleTelegramKeywordReply, handleTelegramExchangeRate, lookupTronApprovals, lookupTronAddress, DISABLED_SECRET_COMMAND_REPLY, isDisabledSensitiveTelegramCommand } = host;
   function groupMessage(update) {
@@ -28,22 +29,6 @@ function createGroupUpdates(host) {
     ON CONFLICT(bot_rid,chat_id,message_id) DO UPDATE SET user_id=EXCLUDED.user_id,message_date=EXCLUDED.message_date,message_text=EXCLUDED.message_text,message_json=EXCLUDED.message_json,create_time=EXCLUDED.create_time`,
       [botRid, String(message.chat.id), String(message.message_id), message.from?.id == null ? null : String(message.from.id), Number.isSafeInteger(message.date) && Number(message.date) > 0 ? message.date : null, text, JSON.stringify(message)]
     );
-  }
-  async function syncGroupTitle(pool, botRid, message) {
-    const title = message.new_chat_title;
-    if (typeof title !== "string" || title.length === 0 || message.from?.is_bot === true) return;
-    const chatId = String(message.chat.id);
-    const group = await pool.query(
-      "SELECT rid FROM t_telegram_bot_group WHERE bot_rid=$1 AND tg_groupid=$2 ORDER BY rid LIMIT 1",
-      [botRid, chatId]
-    );
-    const username = message.chat.username ?? "";
-    if (group.rows[0]) {
-      await pool.query(`UPDATE t_telegram_bot_group SET status=1,tg_groupusername=$2,tg_groupnickname=$3,last_time=CURRENT_TIMESTAMP,stop_time=NULL WHERE rid=$1`, [group.rows[0].rid, username, title]);
-      return;
-    }
-    await pool.query(`INSERT INTO t_telegram_bot_group(bot_rid,group_type,tg_groupid,tg_groupusername,tg_groupnickname,status,first_time)
-    VALUES($1,$2,$3,$4,$5,1,CURRENT_TIMESTAMP)`, [botRid, message.chat.type, chatId, username, title]);
   }
   async function telegramRequest(fetcher, token, method, payload) {
     if (!/^\d{5,20}:[A-Za-z0-9_-]{20,100}$/.test(token)) return { ok: false, result: void 0 };
@@ -181,7 +166,6 @@ function createGroupUpdates(host) {
     if (!message) throw new Error("invalid_group_message");
     if (process.env.PLATFORM_TELEGRAM_ACTIONS === "true" && await captureGroupKeyword(options.pool, options.fetcher, options.botRid, message)) return;
     await recordMessage(options.pool, options.botRid, message);
-    await syncGroupTitle(options.pool, options.botRid, message);
     if (process.env.PLATFORM_TELEGRAM_ACTIONS === "true") {
       const moderation = await scanRecentGroupMessages({ botRid: options.botRid, chatId: String(message.chat.id), messageId: String(message.message_id), pool: options.pool, fetcher: options.fetcher });
       if (moderation.skipped || moderation.failed > 0) throw new Error("group_moderation_failed");
@@ -193,6 +177,13 @@ function createGroupUpdates(host) {
     const pool = options.pool ?? db, shouldContinue = options.shouldContinue ?? (() => true), logger = options.logger ?? console;
     const fetcher = options.fetcher ?? fetch;
     if (!shouldContinue()) return { skipped: true, processed: 0, failed: 0 };
+    if (options.discover ?? options.enabled === void 0) {
+      try {
+        await syncObservedTelegramGroups(pool, { shouldContinue });
+      } catch {
+        logger.error("Telegram group discovery batch failed");
+      }
+    }
     const owner = "group-moderation-" + process.pid;
     const batchSize = Math.min(Math.max(options.batchSize ?? 20, 1), 100);
     let processed = 0, failed = 0;

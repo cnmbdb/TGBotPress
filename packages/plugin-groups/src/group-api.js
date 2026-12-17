@@ -35,7 +35,7 @@ function createGroupApi(host) {
         to_char(a.stop_time,'YYYY-MM-DD HH24:MI:SS') AS stop_time,a.follow_count,b.bot_firstname,b.bot_username
         FROM t_telegram_bot_group a LEFT JOIN t_telegram_bot b ON b.rid=a.bot_rid WHERE ${where}
         ORDER BY a.rid DESC LIMIT $3 OFFSET $4`, [pattern, bot, input.pageSize, (input.page - 1) * input.pageSize]);
-        return Response.json({ rows: rows.rows.map((row) => ({ ...row, status_label: statusLabels[row.status] || `\u672A\u77E5\u72B6\u6001 (${row.status})`, is_admin_label: row.is_admin === "Y" ? "\u7BA1\u7406\u5458" : "\u666E\u901A" })), total: total.rows[0].total, page: input.page, pageSize: input.pageSize, permissions: { import: user.roles.includes("\u8D85\u7EA7\u7BA1\u7406\u5458"), send: canGroupAction(user, "\u53D1\u9001\u6D88\u606F", "admin.groupuser.group.sendmessage"), delete: canGroupAction(user, "\u5220\u9664\u7FA4\u7EC4", "admin.groupuser.group.delete") }, telegramEnabled: process.env.PLATFORM_TELEGRAM_ACTIONS === "true" }, { headers });
+        return Response.json({ rows: rows.rows.map((row) => ({ ...row, status_label: statusLabels[row.status] || `\u672A\u77E5\u72B6\u6001 (${row.status})`, is_admin_label: row.is_admin === "Y" ? "\u7BA1\u7406\u5458" : row.is_admin === "N" ? "\u666E\u901A" : "\u672A\u786E\u8BA4" })), total: total.rows[0].total, page: input.page, pageSize: input.pageSize, permissions: { import: user.roles.includes("\u8D85\u7EA7\u7BA1\u7406\u5458"), send: canGroupAction(user, "\u53D1\u9001\u6D88\u606F", "admin.groupuser.group.sendmessage"), delete: canGroupAction(user, "\u5220\u9664\u7FA4\u7EC4", "admin.groupuser.group.delete") }, telegramEnabled: process.env.PLATFORM_TELEGRAM_ACTIONS === "true" }, { headers });
       }
       if (request.method !== "POST") return Response.json({ message: "\u8BF7\u6C42\u65B9\u6CD5\u4E0D\u652F\u6301" }, { status: 405, headers });
       const origin = process.env.PLATFORM_ORIGIN ? new URL(process.env.PLATFORM_ORIGIN).origin : "";
@@ -106,6 +106,7 @@ function createGroupApi(host) {
           const result = current.rows[0] ? await client.query(`UPDATE t_telegram_bot_group SET group_type=$3,tg_groupusername=$4,tg_groupnickname=$5,is_admin=$6,status=1,last_time=now(),stop_time=NULL
               WHERE bot_rid=$1 AND tg_groupid=$2 AND rid=$7 RETURNING rid`, [...values, current.rows[0].rid]) : await client.query(`INSERT INTO t_telegram_bot_group(bot_rid,tg_groupid,group_type,tg_groupusername,tg_groupnickname,is_admin,status,first_time,last_time)
               VALUES($1,$2,$3,$4,$5,$6,1,now(),now()) RETURNING rid`, values);
+          await client.query("DELETE FROM t_platform_group_discovery_exclusion WHERE bot_rid=$1 AND tg_groupid=$2", [botRid, chatId]);
           await client.query("INSERT INTO t_platform_audit_log(admin_id,action,resource_id) VALUES($1,$2,$3)", [user.id, "groupuser.group.import", result.rows[0].rid]);
           await client.query("COMMIT");
           return Response.json({ ok: true, message: current.rows[0] ? "\u5DF2\u91CD\u65B0\u540C\u6B65\u7FA4\u7EC4" : "\u5DF2\u8BC6\u522B\u5E76\u6536\u5F55\u7FA4\u7EC4" }, { headers });
@@ -122,11 +123,14 @@ function createGroupApi(host) {
         const client = await db.connect();
         try {
           await client.query("BEGIN");
-          const deleted = await client.query("DELETE FROM t_telegram_bot_group WHERE rid=$1 RETURNING rid", [rid]);
+          const row = (await client.query("SELECT bot_rid,tg_groupid::text AS chat_id FROM t_telegram_bot_group WHERE rid=$1", [rid])).rows[0];
+          if (row) await client.query("SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))", [row.bot_rid, row.chat_id]);
+          const deleted = await client.query("DELETE FROM t_telegram_bot_group WHERE rid=$1 RETURNING rid,bot_rid,tg_groupid::text AS chat_id", [rid]);
           if (!deleted.rowCount) {
             await client.query("ROLLBACK");
             return Response.json({ message: "\u6570\u636E\u4E0D\u5B58\u5728\u6216\u5DF2\u5220\u9664" }, { status: 404, headers });
           }
+          await client.query("INSERT INTO t_platform_group_discovery_exclusion(bot_rid,tg_groupid) VALUES($1,$2) ON CONFLICT(bot_rid,tg_groupid) DO NOTHING", [deleted.rows[0].bot_rid, deleted.rows[0].chat_id]);
           await client.query("INSERT INTO t_platform_audit_log(admin_id,action,resource_id) VALUES($1,$2,$3)", [user.id, "groupuser.group.delete", rid]);
           await client.query("COMMIT");
           return Response.json({ ok: true, message: "\u5220\u9664\u6210\u529F" }, { headers });

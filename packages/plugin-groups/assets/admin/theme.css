@@ -1,1 +1,17 @@
-/* Optional plugin-local styles. Scope selectors to .tgbotpress-groups-plugin. */
+/* The group toolbar is shipped with the plugin; no new host Tailwind classes needed. */
+.tgbotpress-groups-plugin .groups-toolbar { display:grid; gap:.5rem; min-width:0; }
+.tgbotpress-groups-plugin .groups-toolbar-search,
+.tgbotpress-groups-plugin .groups-toolbar-controls { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.5rem; align-items:center; min-width:0; }
+.tgbotpress-groups-plugin .groups-toolbar-controls-import { grid-template-columns:minmax(0,1fr) auto auto; }
+.tgbotpress-groups-plugin .groups-toolbar-input { position:relative; min-width:0; }
+.tgbotpress-groups-plugin .groups-toolbar-search-icon { position:absolute; inline-size:.9rem; block-size:.9rem; inset-inline-start:.65rem; top:50%; transform:translateY(-50%); pointer-events:none; }
+.tgbotpress-groups-plugin .groups-toolbar-search-field { width:100%; min-width:0; height:2.25rem; padding-inline-start:2rem; }
+.tgbotpress-groups-plugin .groups-toolbar-bot { width:100%; min-width:0; height:2.25rem; }
+.tgbotpress-groups-plugin .groups-toolbar-bot > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tgbotpress-groups-plugin .groups-toolbar-fixed, .tgbotpress-groups-plugin .groups-toolbar-refresh { height:2.25rem; white-space:nowrap; }
+.tgbotpress-groups-plugin .groups-toolbar-refresh { width:2.25rem; }
+@media (max-width: 639px) { .tgbotpress-groups-plugin .groups-toolbar-search-field { font-size:16px; } }
+@media (min-width: 768px) {
+ .tgbotpress-groups-plugin .groups-toolbar { grid-template-columns:minmax(12rem,1fr) minmax(13rem,auto); }
+ .tgbotpress-groups-plugin .groups-toolbar-bot { max-width:14rem; }
+}

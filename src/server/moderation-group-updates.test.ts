@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { classifyGroupActivity } from '../../packages/plugin-groups/src/group-discovery.source'
 import { groupMessage, processGroupManagementPluginUpdate, syncTelegramGroupMessages } from './moderation-group-updates.server'
 
 test('accepts group and supergroup messages and ignores private or malformed updates', () => {
@@ -41,64 +42,16 @@ test('stores group history when dispatch is ready while Telegram moderation acti
   }
 })
 
-test('group title changes update the existing group record and restore its active state', async () => {
-  const oldActions = process.env.PLATFORM_TELEGRAM_ACTIONS, oldDispatch = process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY
-  process.env.PLATFORM_TELEGRAM_ACTIONS = 'false'
-  process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY = 'true'
-  const calls: Array<{ sql: string; values?: unknown[] }> = []
-  const update = { rid: 41, bot_rid: 7, update_body: { message: { chat: { id: -1007, type: 'supergroup', username: 'updated_group' }, message_id: 21, new_chat_title: 'Renamed Group', from: { id: 55, is_bot: false } } } }
-  const pool = { query: async (sql: string, values?: unknown[]) => {
-    calls.push({ sql, values })
-    if (sql.startsWith('WITH candidates')) return { rows: [update], rowCount: 1 }
-    if (sql.startsWith('INSERT INTO t_telegram_group_message_history')) return { rows: [], rowCount: 1 }
-    if (sql.startsWith('SELECT rid FROM t_telegram_bot_group')) return { rows: [{ rid: 9 }], rowCount: 1 }
-    if (sql.startsWith('UPDATE t_telegram_bot_group SET')) return { rows: [], rowCount: 1 }
-    if (sql.startsWith('UPDATE t_platform_telegram_update')) return { rows: [], rowCount: 1 }
-    throw new Error('unexpected query: ' + sql)
-  } } as never
-  try {
-    await processGroupManagementPluginUpdate({ pool, botRid: 7, update: update.update_body, fetcher: async () => { throw new Error('unexpected Telegram request') } })
-    const renamed = calls.find(call => call.sql.startsWith('UPDATE t_telegram_bot_group SET'))
-    assert.ok(renamed)
-    assert.deepEqual(renamed.values, [9, 'updated_group', 'Renamed Group'])
-    assert.match(renamed.sql, /status=1/)
-    assert.match(renamed.sql, /stop_time=NULL/)
-  } finally {
-    if (oldActions == null) delete process.env.PLATFORM_TELEGRAM_ACTIONS; else process.env.PLATFORM_TELEGRAM_ACTIONS = oldActions
-    if (oldDispatch == null) delete process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY; else process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY = oldDispatch
-  }
+test('the discovery worker understands regular bot commands and renamed groups without trusting callbacks from another bot',()=>{
+  const at=new Date('2026-12-18T06:55:00+08:00')
+  const chat={id:-1007,type:'supergroup',title:'Old Name',username:'fixture_group'}
+  const command=classifyGroupActivity({message:{chat}},at,'12345')
+  assert.equal(command?.id,'-1007');assert.equal(command?.membership,null)
+  const renamed=classifyGroupActivity({message:{chat,new_chat_title:'Renamed Group'}},at,'12345')
+  assert.equal(renamed?.title,'Renamed Group')
+  assert.equal(classifyGroupActivity({callback_query:{message:{chat,date:1,from:{id:54321}}}},at,'12345'),null)
+  assert.equal(classifyGroupActivity({callback_query:{message:{chat,date:1,from:{id:12345}}}},at,'12345')?.title,null)
 })
-
-test('group title changes create a missing legacy group record and ignore bot-authored title changes', async () => {
-  const oldActions = process.env.PLATFORM_TELEGRAM_ACTIONS, oldDispatch = process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY
-  process.env.PLATFORM_TELEGRAM_ACTIONS = 'false'
-  process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY = 'true'
-  const calls: Array<{ sql: string; values?: unknown[] }> = []
-  const updates = [
-    { rid: 51, bot_rid: 7, update_body: { message: { chat: { id: -1008, type: 'group' }, message_id: 31, new_chat_title: 'New Group', from: { id: 55, is_bot: false } } } },
-    { rid: 52, bot_rid: 7, update_body: { message: { chat: { id: -1009, type: 'group' }, message_id: 32, new_chat_title: 'Bot Group', from: { id: 56, is_bot: true } } } },
-  ]
-  const pool = { query: async (sql: string, values?: unknown[]) => {
-    calls.push({ sql, values })
-    if (sql.startsWith('WITH candidates')) return { rows: updates.splice(0), rowCount: 2 }
-    if (sql.startsWith('INSERT INTO t_telegram_group_message_history')) return { rows: [], rowCount: 1 }
-    if (sql.startsWith('SELECT rid FROM t_telegram_bot_group')) return { rows: [], rowCount: 0 }
-    if (sql.startsWith('INSERT INTO t_telegram_bot_group')) return { rows: [], rowCount: 1 }
-    if (sql.startsWith('UPDATE t_platform_telegram_update')) return { rows: [], rowCount: 1 }
-    throw new Error('unexpected query: ' + sql)
-  } } as never
-  try {
-    await Promise.all(updates.map(update => processGroupManagementPluginUpdate({ pool, botRid: 7, update: update.update_body, fetcher: async () => { throw new Error('unexpected Telegram request') } })))
-    const created = calls.find(call => call.sql.startsWith('INSERT INTO t_telegram_bot_group'))
-    assert.ok(created)
-    assert.deepEqual(created.values, [7, 'group', '-1008', '', 'New Group'])
-    assert.equal(calls.filter(call => call.sql.startsWith('INSERT INTO t_telegram_bot_group')).length, 1)
-  } finally {
-    if (oldActions == null) delete process.env.PLATFORM_TELEGRAM_ACTIONS; else process.env.PLATFORM_TELEGRAM_ACTIONS = oldActions
-    if (oldDispatch == null) delete process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY; else process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY = oldDispatch
-  }
-})
-
 
 test('admin /jgjc reply adds the message as a group keyword and triggers the legacy 30-minute rescan', async () => {
   const oldActions = process.env.PLATFORM_TELEGRAM_ACTIONS, oldDispatch = process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY

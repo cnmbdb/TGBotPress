@@ -51,7 +51,7 @@ jobs:
           npm run build:plugin:groups
           git diff --exit-code -- packages/plugin-groups/assets/admin packages/plugin-groups/src
           node --test src/server/group-import.test.mjs scripts/builtin-plugin-overrides.test.mjs scripts/builtin-plugin-storage.test.mjs
-          node --import tsx --test src/server/telegram-join-updates.test.ts src/server/telegram-verification-challenge.test.ts
+          node --import tsx --test src/server/telegram-join-updates.test.ts src/server/telegram-verification-challenge.test.ts src/server/moderation-group-updates.test.ts
       - name: Verify independent upgrade and rollback on PostgreSQL
         run: node --import tsx --test src/plugins/builtin-group-independent-update.integration.ts
         env:

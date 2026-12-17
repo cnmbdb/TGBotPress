@@ -39,6 +39,7 @@ try {
   const migrationsPath = new URL('../../migrations/', import.meta.url)
   const migrations = (await files.readdir(migrationsPath)).filter((file) => file.endsWith('.sql')).sort()
   for (const migration of migrations) await setup.query(await files.readFile(new URL(migration, migrationsPath), 'utf8'))
+  await setup.query(await files.readFile(new URL('../../packages/plugin-groups/migrations/003-group-discovery.sql',import.meta.url),'utf8'))
   await setup.query('INSERT INTO t_telegram_bot(rid,bot_token,bot_username) VALUES(1,$1,$2)', [token, 'fixturebot'])
   await setup.query("INSERT INTO t_telegram_bot_group(rid,bot_rid,group_type,tg_groupid,tg_groupusername,tg_groupnickname,status,first_time,last_time,stop_time) VALUES(101,1,'supergroup',-100511,'old_fixture_group','Old Fixture Group',2,now()-interval '2 days',now()-interval '1 day',now()-interval '1 day')")
   await setup.query("INSERT INTO t_energy_platform_bot(rid,bot_rid,poll_group,status,receive_wallet,create_time) VALUES(1,1,'A',0,'TEnergyReceive',now())")
@@ -347,6 +348,7 @@ try {
       const groupResult = await syncTelegramGroupMessages({
         pool: setup,
         enabled: true,
+        discover:true,
         fetcher: async () => { throw new Error('Telegram actions must stay disabled in this persistence test') },
         logger: { error: (...args) => { throw new Error(String(args[0])) } },
         batchSize: 10,

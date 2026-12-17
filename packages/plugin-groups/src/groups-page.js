@@ -48,36 +48,38 @@ function createGroupsPage(host) {
     };
     return /* @__PURE__ */ jsxs(AdminShell, { user: me.data, title: "\u7FA4\u7EC4\u5217\u8868", activeRoute: "admin.groupuser.group.index", onRefresh: () => data.refetch(), onLogout: () => logout.mutate(), children: [
       /* @__PURE__ */ jsxs("main", { className: "space-y-3 p-3 sm:p-4", children: [
-        /* @__PURE__ */ jsxs("section", { className: "flex flex-wrap items-center gap-2 rounded-xl bg-card p-3", children: [
-          /* @__PURE__ */ jsxs("form", { className: "flex min-w-0 flex-1 gap-2", onSubmit: (e) => {
+        /* @__PURE__ */ jsxs("section", { className: "groups-toolbar rounded-xl bg-card p-3", children: [
+          /* @__PURE__ */ jsxs("form", { className: "groups-toolbar-search", role: "search", onSubmit: (e) => {
             e.preventDefault();
             setSearch(draft.trim());
             setPage(1);
           }, children: [
-            /* @__PURE__ */ jsxs("div", { className: "relative min-w-0 flex-1", children: [
-              /* @__PURE__ */ jsx(Search, { className: "absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" }),
-              /* @__PURE__ */ jsx(Input, { value: draft, onChange: (e) => setDraft(e.target.value), maxLength: 200, placeholder: "\u641C\u7D22\u7FA4\u540D\u3001\u7528\u6237\u540D\u6216 ID", className: "h-9 pl-8 text-xs" }),
+            /* @__PURE__ */ jsxs("div", { className: "groups-toolbar-input", children: [
+              /* @__PURE__ */ jsx(Search, { className: "groups-toolbar-search-icon text-muted-foreground", "aria-hidden": true }),
+              /* @__PURE__ */ jsx(Input, { "aria-label": "\u641C\u7D22\u7FA4\u7EC4", value: draft, onChange: (e) => setDraft(e.target.value), maxLength: 200, placeholder: "\u641C\u7D22\u7FA4\u540D\u3001\u7528\u6237\u540D\u6216 ID", className: "groups-toolbar-search-field" }),
               /* @__PURE__ */ jsx("span", { className: "sr-only", children: "\u652F\u6301\u7FA4\u540D\u3001\u7FA4 ID\u3001@\u7528\u6237\u540D\u6216\u516C\u5F00 t.me \u94FE\u63A5" })
             ] }),
-            /* @__PURE__ */ jsx(Button, { size: "sm", className: "h-9", children: "\u641C\u7D22" })
+            /* @__PURE__ */ jsx(Button, { type: "submit", size: "sm", className: "groups-toolbar-fixed", children: "\u641C\u7D22" })
           ] }),
-          /* @__PURE__ */ jsxs(Select, { value: botRid, onValueChange: (v) => {
-            setBotRid(v);
-            setPage(1);
-          }, children: [
-            /* @__PURE__ */ jsx(SelectTrigger, { className: "h-9 w-48 text-xs", children: /* @__PURE__ */ jsx(SelectValue, { placeholder: "\u5168\u90E8\u673A\u5668\u4EBA" }) }),
-            /* @__PURE__ */ jsxs(SelectContent, { children: [
-              /* @__PURE__ */ jsx(SelectItem, { value: "all", className: "text-xs", children: "\u5168\u90E8\u673A\u5668\u4EBA" }),
-              options.data?.bots.map((bot) => /* @__PURE__ */ jsx(SelectItem, { value: String(bot.rid), className: "text-xs", children: bot.bot_firstname || bot.bot_username || `\u673A\u5668\u4EBA #${bot.rid}` }, bot.rid))
-            ] })
-          ] }),
-          permissions?.import && /* @__PURE__ */ jsx(Button, { size: "sm", variant: "outline", className: "h-9", disabled: !telegramEnabled, onClick: () => {
-            mutation.reset();
-            setImportBot(botRid === "all" ? "" : botRid);
-            setImportChat("");
-            setAction("import");
-          }, children: "\u8BC6\u522B\u5DF2\u6709\u7FA4\u7EC4" }),
-          /* @__PURE__ */ jsx(Button, { variant: "outline", size: "icon", className: "size-9", "aria-label": "\u5237\u65B0", disabled: data.isFetching, onClick: () => data.refetch(), children: /* @__PURE__ */ jsx(RefreshCw, { className: `size-3.5 ${data.isFetching ? "animate-spin" : ""}` }) })
+          /* @__PURE__ */ jsxs("div", { className: `groups-toolbar-controls ${permissions?.import ? "groups-toolbar-controls-import" : ""}`, children: [
+            /* @__PURE__ */ jsxs(Select, { value: botRid, onValueChange: (v) => {
+              setBotRid(v);
+              setPage(1);
+            }, children: [
+              /* @__PURE__ */ jsx(SelectTrigger, { "aria-label": "\u6309\u673A\u5668\u4EBA\u7B5B\u9009", className: "groups-toolbar-bot", children: /* @__PURE__ */ jsx(SelectValue, { placeholder: "\u5168\u90E8\u673A\u5668\u4EBA" }) }),
+              /* @__PURE__ */ jsxs(SelectContent, { children: [
+                /* @__PURE__ */ jsx(SelectItem, { value: "all", className: "text-xs", children: "\u5168\u90E8\u673A\u5668\u4EBA" }),
+                options.data?.bots.map((bot) => /* @__PURE__ */ jsx(SelectItem, { value: String(bot.rid), className: "text-xs", children: bot.bot_firstname || bot.bot_username || `\u673A\u5668\u4EBA #${bot.rid}` }, bot.rid))
+              ] })
+            ] }),
+            permissions?.import && /* @__PURE__ */ jsx(Button, { size: "sm", variant: "outline", className: "groups-toolbar-fixed", disabled: !telegramEnabled, onClick: () => {
+              mutation.reset();
+              setImportBot(botRid === "all" ? "" : botRid);
+              setImportChat("");
+              setAction("import");
+            }, children: "\u8BC6\u522B\u5DF2\u6709\u7FA4\u7EC4" }),
+            /* @__PURE__ */ jsx(Button, { variant: "outline", size: "icon", className: "groups-toolbar-refresh", "aria-label": "\u5237\u65B0", disabled: data.isFetching, onClick: () => data.refetch(), children: /* @__PURE__ */ jsx(RefreshCw, { className: `size-3.5 ${data.isFetching ? "animate-spin" : ""}` }) })
+          ] })
         ] }),
         /* @__PURE__ */ jsxs("section", { className: "overflow-hidden rounded-xl bg-card", children: [
           /* @__PURE__ */ jsxs("header", { className: "flex h-11 items-center justify-between border-b px-3", children: [

@@ -40,7 +40,7 @@ function groupApi(request: Request) {
         to_char(a.stop_time,'YYYY-MM-DD HH24:MI:SS') AS stop_time,a.follow_count,b.bot_firstname,b.bot_username
         FROM t_telegram_bot_group a LEFT JOIN t_telegram_bot b ON b.rid=a.bot_rid WHERE ${where}
         ORDER BY a.rid DESC LIMIT $3 OFFSET $4`, [pattern, bot, input.pageSize, (input.page - 1) * input.pageSize])
-      return Response.json({ rows: rows.rows.map(row => ({ ...row, status_label: statusLabels[row.status] || `未知状态 (${row.status})`, is_admin_label: row.is_admin === 'Y' ? '管理员' : '普通' })), total: total.rows[0].total, page: input.page, pageSize: input.pageSize, permissions: { import: user.roles.includes('超级管理员'), send: canGroupAction(user, '发送消息', 'admin.groupuser.group.sendmessage'), delete: canGroupAction(user, '删除群组', 'admin.groupuser.group.delete') }, telegramEnabled: process.env.PLATFORM_TELEGRAM_ACTIONS === 'true' }, { headers })
+      return Response.json({ rows: rows.rows.map(row => ({ ...row, status_label: statusLabels[row.status] || `未知状态 (${row.status})`, is_admin_label: row.is_admin === 'Y' ? '管理员' : row.is_admin === 'N' ? '普通' : '未确认' })), total: total.rows[0].total, page: input.page, pageSize: input.pageSize, permissions: { import: user.roles.includes('超级管理员'), send: canGroupAction(user, '发送消息', 'admin.groupuser.group.sendmessage'), delete: canGroupAction(user, '删除群组', 'admin.groupuser.group.delete') }, telegramEnabled: process.env.PLATFORM_TELEGRAM_ACTIONS === 'true' }, { headers })
     }
     if (request.method !== 'POST') return Response.json({ message: '请求方法不支持' }, { status: 405, headers })
     const origin = process.env.PLATFORM_ORIGIN ? new URL(process.env.PLATFORM_ORIGIN).origin : ''
@@ -104,6 +104,7 @@ function groupApi(request: Request) {
               WHERE bot_rid=$1 AND tg_groupid=$2 AND rid=$7 RETURNING rid`, [...values, current.rows[0].rid])
           : await client.query<{ rid: number }>(`INSERT INTO t_telegram_bot_group(bot_rid,tg_groupid,group_type,tg_groupusername,tg_groupnickname,is_admin,status,first_time,last_time)
               VALUES($1,$2,$3,$4,$5,$6,1,now(),now()) RETURNING rid`, values)
+        await client.query('DELETE FROM t_platform_group_discovery_exclusion WHERE bot_rid=$1 AND tg_groupid=$2',[botRid,chatId])
         await client.query('INSERT INTO t_platform_audit_log(admin_id,action,resource_id) VALUES($1,$2,$3)', [user.id, 'groupuser.group.import', result.rows[0].rid])
         await client.query('COMMIT')
         return Response.json({ ok: true, message: current.rows[0] ? '已重新同步群组' : '已识别并收录群组' }, { headers })
@@ -115,8 +116,11 @@ function groupApi(request: Request) {
       const client = await db.connect()
       try {
         await client.query('BEGIN')
-        const deleted = await client.query('DELETE FROM t_telegram_bot_group WHERE rid=$1 RETURNING rid', [rid])
+        const row=(await client.query<{bot_rid:number;chat_id:string}>('SELECT bot_rid,tg_groupid::text AS chat_id FROM t_telegram_bot_group WHERE rid=$1',[rid])).rows[0]
+        if(row)await client.query('SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))',[row.bot_rid,row.chat_id])
+        const deleted = await client.query<{rid:number;bot_rid:number;chat_id:string}>('DELETE FROM t_telegram_bot_group WHERE rid=$1 RETURNING rid,bot_rid,tg_groupid::text AS chat_id', [rid])
         if (!deleted.rowCount) { await client.query('ROLLBACK'); return Response.json({ message: '数据不存在或已删除' }, { status: 404, headers }) }
+        await client.query('INSERT INTO t_platform_group_discovery_exclusion(bot_rid,tg_groupid) VALUES($1,$2) ON CONFLICT(bot_rid,tg_groupid) DO NOTHING',[deleted.rows[0].bot_rid,deleted.rows[0].chat_id])
         await client.query('INSERT INTO t_platform_audit_log(admin_id,action,resource_id) VALUES($1,$2,$3)', [user.id, 'groupuser.group.delete', rid])
         await client.query('COMMIT')
         return Response.json({ ok: true, message: '删除成功' }, { headers })

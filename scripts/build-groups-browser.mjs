@@ -23,7 +23,10 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   for(const [page,factory] of pages){
     const source=page==='moderation'
       ? (await transform(await readFile(new URL('src/moderation-page.source.tsx',pluginRoot),'utf8'),{loader:'tsx',format:'esm',jsx:'automatic',target:'es2022'})).code
-      : await readFile(new URL('src/'+page+'-page.js',pluginRoot),'utf8')
+      : page==='groups'
+        ? (await transform(await readFile(new URL('src/groups-page.source.tsx',pluginRoot),'utf8'),{loader:'tsx',format:'esm',jsx:'automatic',target:'es2022'})).code
+        : await readFile(new URL('src/'+page+'-page.js',pluginRoot),'utf8')
+    if(page==='groups') await writeFile(new URL('src/groups-page.js',pluginRoot),source)
     await writeFile(new URL('assets/admin/'+page+'.mjs',pluginRoot),browserFactory(source,factory))
   }
 }
