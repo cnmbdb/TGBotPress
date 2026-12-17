@@ -1,3 +1,4 @@
+import { telegramVerificationOrigin, telegramVerificationUrl } from "./verification-origin.js";
 import { createHash, randomBytes } from "node:crypto";
 const blockedPermissions = { can_send_messages: false, can_send_audios: false, can_send_documents: false, can_send_photos: false, can_send_videos: false, can_send_video_notes: false, can_send_voice_notes: false, can_send_polls: false, can_send_other_messages: false, can_add_web_page_previews: false, can_react_to_messages: false, can_edit_tag: false, can_change_info: false, can_invite_users: false, can_pin_messages: false, can_manage_topics: false };
 async function telegram(fetcher, token, method, payload) {
@@ -8,24 +9,11 @@ async function telegram(fetcher, token, method, payload) {
     return { ok: false, description: "Telegram API request failed" };
   }
 }
-function challengeUrl() {
-  const raw = process.env.PLATFORM_ORIGIN?.trim();
-  if (!raw) return void 0;
-  try {
-    const url = new URL("/api/moderation", raw), env = (process.env.APP_ENV || "production").toLowerCase();
-    if (url.protocol !== "https:" && !["local", "dev", "development"].includes(env)) return void 0;
-    url.search = "";
-    url.hash = "";
-    return url;
-  } catch {
-    return void 0;
-  }
-}
 function escapeHtml(value) {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 }
 async function startAdVerificationChallenge(options) {
-  const fetcher = options.fetcher ?? fetch, origin = challengeUrl();
+  const fetcher = options.fetcher ?? fetch, origin = telegramVerificationOrigin();
   if (!origin) return false;
   const restricted = await telegram(fetcher, options.botToken, "restrictChatMember", { chat_id: options.chatId, user_id: options.userId, permissions: blockedPermissions, use_independent_chat_permissions: true });
   if (!restricted.ok) return false;
@@ -47,9 +35,7 @@ async function startAdVerificationChallenge(options) {
   const user = options.message.from ?? {}, username = String(user.username ?? "").replace(/[^a-z0-9_]/gi, "");
   const rawName = [user.first_name, user.last_name].filter(Boolean).join(" ").trim(), name = escapeHtml(rawName || "\u7528\u6237" + options.userId);
   const mention = username ? "@" + username : `<a href="tg://user?id=${encodeURIComponent(options.userId)}">${name}</a>`;
-  const expires = Math.max(1, Math.ceil(timeout / 60)), challenge = new URL(origin);
-  challenge.searchParams.set("verify", token);
-  const url = challenge.toString();
+  const expires = Math.max(1, Math.ceil(timeout / 60)), url = telegramVerificationUrl(token);
   const sent = await telegram(fetcher, options.botToken, "sendMessage", { chat_id: options.chatId, text: `\u26A0\uFE0F ${mention} \u7684\u6D88\u606F\u7591\u4F3C\u5E7F\u544A\uFF0C\u5DF2\u6682\u65F6\u7981\u8A00\u3002
 
 \u8BF7\u5728 <b>${expires} \u5206\u949F</b>\u5185\u5B8C\u6210\u9A8C\u8BC1\u89E3\u9664\u9650\u5236\uFF1B\u8D85\u65F6\u672A\u901A\u8FC7\u5C06\u88AB\u6C38\u4E45\u5C01\u7981\u5E76\u79FB\u51FA\u672C\u7FA4\u3002`, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "\u524D\u5F80 Mini App \u9A8C\u8BC1\u5E76\u89E3\u9664\u7981\u8A00", web_app: { url } }]] } });

@@ -157,6 +157,7 @@ test('does not send a configured welcome when no active welcome reply exists', a
 
 test('creates a private verification prompt instead of approving a captcha-enabled join request', async () => {
   process.env.PLATFORM_ORIGIN = 'https://admin.example.test'
+  process.env.WEBHOOK_PUBLIC_ORIGIN = 'https://webhook.example.test'
   const calls: Array<{ method: string; payload: Record<string, unknown> }> = []
   const sqlCalls: Array<{ sql: string; values?: unknown[] }> = []
   const update = { rid: 9, bot_rid: 2, update_body: { chat_join_request: { chat: { id: -1008 }, from: { id: 55, first_name: 'Alice' }, user_chat_id: 66 } } }
@@ -179,7 +180,7 @@ test('creates a private verification prompt instead of approving a captcha-enabl
   assert.deepEqual(result, { skipped: false, processed: 1, failed: 0 })
   assert.deepEqual(calls.map(call => call.method), ['sendMessage'])
   assert.equal(calls[0].payload.chat_id, '66')
-  assert.equal((calls[0].payload.reply_markup as { inline_keyboard: Array<Array<{ web_app?: { url: string } }>> }).inline_keyboard[0][0].web_app?.url.includes('/api/moderation?verify='), true)
+  assert.equal((calls[0].payload.reply_markup as { inline_keyboard: Array<Array<{ web_app?: { url: string } }>> }).inline_keyboard[0][0].web_app?.url.startsWith('https://webhook.example.test/api/telegram/verify?verify='), true)
   const insert = sqlCalls.find(call => call.sql.startsWith('INSERT INTO t_telegram_verification'))
   assert.ok(insert)
   assert.equal(insert.values?.[4], '66')
@@ -187,6 +188,7 @@ test('creates a private verification prompt instead of approving a captcha-enabl
 
 test('restricts a new member before sending the group verification prompt', async () => {
   process.env.PLATFORM_ORIGIN = 'https://admin.example.test'
+  process.env.WEBHOOK_PUBLIC_ORIGIN = 'https://webhook.example.test'
   const calls: string[] = []
   let claimSql = ''
   const update = { rid: 10, bot_rid: 2, update_body: { chat_member: { chat: { id: -1009 }, old_chat_member: { status: 'left' }, new_chat_member: { status: 'member', user: { id: 8559682246, first_name: 'Bob' } } } } }
@@ -221,6 +223,7 @@ test('estimates Telegram account age by interpolation between the PHP backend UI
 
 test('screens new members without usernames even when full join captcha is disabled', async () => {
   process.env.PLATFORM_ORIGIN = 'https://admin.example.test'
+  process.env.WEBHOOK_PUBLIC_ORIGIN = 'https://webhook.example.test'
   const calls: Array<{ method: string; payload: Record<string, unknown> }> = []
   const update = { rid: 11, bot_rid: 2, update_body: { message: { chat: { id: -1010 }, new_chat_member: { id: 88, first_name: 'New' } } } }
   const pool = {

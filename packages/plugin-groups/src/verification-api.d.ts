@@ -8,4 +8,10 @@ export type VerificationHost = {
     isToken: (value: unknown) => value is string;
     sendVerifiedJoinNotification: (...args: any[]) => Promise<any>;
 };
-export declare function createVerificationApi(host: VerificationHost): (request: Request) => Promise<Response>;
+export type PublicVerification = {
+    origin: () => string | undefined;
+    path: string;
+    siteKey: () => string | undefined;
+    verify: (request: Request, tokenHash: string) => Promise<boolean>;
+};
+export declare function createVerificationApi(host: VerificationHost, publicVerification?: PublicVerification): (request: Request) => Promise<Response>;

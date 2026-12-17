@@ -120,6 +120,7 @@ import { Route as ApiAuthCallbackRouteImport } from './routes/api.auth.callback'
 import { Route as ApiAuthLogoutRouteImport } from './routes/api.auth.logout'
 import { Route as ApiAuthStartRouteImport } from './routes/api.auth.start'
 import { Route as ApiTelegramGetdataRouteImport } from './routes/api.telegram.getdata'
+import { Route as ApiTelegramVerifyRouteImport } from './routes/api.telegram.verify'
 import { Route as ApiTelegramWebhookRouteImport } from './routes/api.telegram.webhook'
 import { Route as ConsoleSystemRolePermissionsIdRouteImport } from './routes/console.system-role-permissions.$id'
 
@@ -687,6 +688,11 @@ const ApiTelegramGetdataRoute = ApiTelegramGetdataRouteImport.update({
   path: '/api/telegram/getdata',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTelegramVerifyRoute = ApiTelegramVerifyRouteImport.update({
+  id: '/api/telegram/verify',
+  path: '/api/telegram/verify',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTelegramWebhookRoute = ApiTelegramWebhookRouteImport.update({
   id: '/api/telegram/webhook',
   path: '/api/telegram/webhook',
@@ -811,6 +817,7 @@ export interface FileRoutesByFullPath {
   '/api/auth/logout': typeof ApiAuthLogoutRoute
   '/api/auth/start': typeof ApiAuthStartRoute
   '/api/telegram/getdata': typeof ApiTelegramGetdataRoute
+  '/api/telegram/verify': typeof ApiTelegramVerifyRoute
   '/api/telegram/webhook': typeof ApiTelegramWebhookRoute
   '/console/system-role-permissions/$id': typeof ConsoleSystemRolePermissionsIdRoute
 }
@@ -926,6 +933,7 @@ export interface FileRoutesByTo {
   '/api/auth/logout': typeof ApiAuthLogoutRoute
   '/api/auth/start': typeof ApiAuthStartRoute
   '/api/telegram/getdata': typeof ApiTelegramGetdataRoute
+  '/api/telegram/verify': typeof ApiTelegramVerifyRoute
   '/api/telegram/webhook': typeof ApiTelegramWebhookRoute
   '/console/system-role-permissions/$id': typeof ConsoleSystemRolePermissionsIdRoute
 }
@@ -1042,6 +1050,7 @@ export interface FileRoutesById {
   '/api/auth/logout': typeof ApiAuthLogoutRoute
   '/api/auth/start': typeof ApiAuthStartRoute
   '/api/telegram/getdata': typeof ApiTelegramGetdataRoute
+  '/api/telegram/verify': typeof ApiTelegramVerifyRoute
   '/api/telegram/webhook': typeof ApiTelegramWebhookRoute
   '/console/system-role-permissions/$id': typeof ConsoleSystemRolePermissionsIdRoute
 }
@@ -1159,6 +1168,7 @@ export interface FileRouteTypes {
     | '/api/auth/logout'
     | '/api/auth/start'
     | '/api/telegram/getdata'
+    | '/api/telegram/verify'
     | '/api/telegram/webhook'
     | '/console/system-role-permissions/$id'
   fileRoutesByTo: FileRoutesByTo
@@ -1274,6 +1284,7 @@ export interface FileRouteTypes {
     | '/api/auth/logout'
     | '/api/auth/start'
     | '/api/telegram/getdata'
+    | '/api/telegram/verify'
     | '/api/telegram/webhook'
     | '/console/system-role-permissions/$id'
   id:
@@ -1389,6 +1400,7 @@ export interface FileRouteTypes {
     | '/api/auth/logout'
     | '/api/auth/start'
     | '/api/telegram/getdata'
+    | '/api/telegram/verify'
     | '/api/telegram/webhook'
     | '/console/system-role-permissions/$id'
   fileRoutesById: FileRoutesById
@@ -1505,6 +1517,7 @@ export interface RootRouteChildren {
   ApiAuthLogoutRoute: typeof ApiAuthLogoutRoute
   ApiAuthStartRoute: typeof ApiAuthStartRoute
   ApiTelegramGetdataRoute: typeof ApiTelegramGetdataRoute
+  ApiTelegramVerifyRoute: typeof ApiTelegramVerifyRoute
   ApiTelegramWebhookRoute: typeof ApiTelegramWebhookRoute
   ConsoleSystemRolePermissionsIdRoute: typeof ConsoleSystemRolePermissionsIdRoute
 }
@@ -2288,6 +2301,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTelegramGetdataRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/telegram/verify': {
+      id: '/api/telegram/verify'
+      path: '/api/telegram/verify'
+      fullPath: '/api/telegram/verify'
+      preLoaderRoute: typeof ApiTelegramVerifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/telegram/webhook': {
       id: '/api/telegram/webhook'
       path: '/api/telegram/webhook'
@@ -2417,6 +2437,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthLogoutRoute: ApiAuthLogoutRoute,
   ApiAuthStartRoute: ApiAuthStartRoute,
   ApiTelegramGetdataRoute: ApiTelegramGetdataRoute,
+  ApiTelegramVerifyRoute: ApiTelegramVerifyRoute,
   ApiTelegramWebhookRoute: ApiTelegramWebhookRoute,
   ConsoleSystemRolePermissionsIdRoute: ConsoleSystemRolePermissionsIdRoute,
 }

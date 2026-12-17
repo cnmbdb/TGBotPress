@@ -1,3 +1,4 @@
+import { telegramVerificationUrl } from '../../packages/plugin-groups/src/verification-origin.js'
 import { createHash, randomBytes } from 'node:crypto'
 import type { Pool } from 'pg'
 import { analyzeMessage } from './moderation-scan.server'
@@ -217,11 +218,10 @@ function thresholdLabel(seconds: number) {
 }
 
 async function sendJoinVerification(pool: Database, fetcher: typeof fetch, botRid: number, bot: { bot_token:string; bot_username:string|null }, event: JoinEvent, timeoutSeconds: number, reason = '') {
+  if (!telegramVerificationUrl('')) throw new Error('verification_origin_not_configured')
   const userChatId = event.userChatId || event.userId
   const token = await createJoinVerification(pool,event,botRid,timeoutSeconds,userChatId)
-  const origin = process.env.PLATFORM_ORIGIN
-  if(!origin) throw new Error('platform_origin_missing')
-  const verifyUrl = new URL('/api/moderation?verify='+encodeURIComponent(token),new URL(origin).origin).toString()
+  const verifyUrl = telegramVerificationUrl(token)!
   const challengeChat = event.kind==='join_request' ? userChatId : event.chatId
   if(event.kind==='join_member') {
     const permissions={can_send_messages:false,can_send_audios:false,can_send_documents:false,can_send_photos:false,can_send_videos:false,can_send_video_notes:false,can_send_voice_notes:false,can_send_polls:false,can_send_other_messages:false,can_add_web_page_previews:false,can_react_to_messages:false,can_change_info:false,can_invite_users:false,can_pin_messages:false,can_manage_topics:false}

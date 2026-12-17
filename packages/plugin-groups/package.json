@@ -39,6 +39,10 @@
       "types": "./src/moderation-api.d.ts",
       "import": "./src/moderation-api.js"
     },
+    "./verification-origin": {
+      "types": "./src/verification-origin.d.ts",
+      "import": "./src/verification-origin.js"
+    },
     "./verification-api": {
       "types": "./src/verification-api.d.ts",
       "import": "./src/verification-api.js"

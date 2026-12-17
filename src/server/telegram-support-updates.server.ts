@@ -1,3 +1,4 @@
+import { telegramVerificationUrl } from '../../packages/plugin-groups/src/verification-origin.js'
 import { effectiveShopPrice as packageEffectiveShopPrice, shopMoney as packageShopMoney } from '@tgbotpress/plugin-shop/pricing.js'
 import type { Pool } from 'pg'
 import { constants, createPrivateKey, privateDecrypt, randomBytes, randomInt, type KeyObject } from 'node:crypto'
@@ -3136,9 +3137,8 @@ async function handleVerificationMiniAppStart(pool: Database, fetcher: typeof fe
   } else if (current.status !== 'pending' || new Date(current.expires_at).getTime() <= Date.now()) {
     responseText = '该验证链接已失效，请返回群组重新发起。'
   } else {
-    const origin = process.env.PLATFORM_ORIGIN
-    if (!origin || new URL(origin).protocol !== 'https:') throw new Error('verification_origin_not_configured')
-    miniAppUrl = new URL('/api/moderation?verify=' + encodeURIComponent(token), new URL(origin).origin).toString()
+    miniAppUrl = telegramVerificationUrl(token) || ''
+    if (!miniAppUrl) throw new Error('verification_origin_not_configured')
     responseText = '请点击下方按钮，在 Telegram Mini App 内完成验证。'
     if (current.mini_app_message_id) {
       await tg(fetcher, botToken, 'deleteMessage', { chat_id: String(m.chat.id), message_id: current.mini_app_message_id })
@@ -3181,9 +3181,8 @@ async function start(pool: Database, fetcher: typeof fetch, rid: number, m: Mess
   if (c.support_captcha_enabled) {
     const token = randomBytes(32).toString('hex')
     const saved = await pool.query<{ rid: number }>("INSERT INTO t_telegram_verification(token_hash,bot_rid,chat_id,user_id,user_chat_id,verification_type,status,expires_at,create_time,update_time) VALUES($1,$2,NULL,$3,$4,'support','pending',now()+interval '10 minutes',now(),now()) RETURNING rid", [digest(token), rid, user, chat])
-    const origin = process.env.PLATFORM_ORIGIN
-    if (!origin || new URL(origin).protocol !== 'https:') throw new Error('support_origin_not_configured')
-    const url = new URL('/api/moderation?verify=' + encodeURIComponent(token), origin).toString()
+    const url = telegramVerificationUrl(token)
+    if (!url) throw new Error('support_origin_not_configured')
     const sent = await tg(fetcher, c.bot_token!, 'sendMessage', { chat_id: chat, text: '开始客服会话前，请先完成人机验证。', reply_markup: { inline_keyboard: [[{ text: '打开 Mini App 验证', web_app: { url } }]] } })
     if (!sent.ok) throw new Error('support_challenge_send_failed')
     await pool.query('UPDATE t_telegram_verification SET verification_message_id=$2,update_time=now() WHERE rid=$1', [saved.rows[0].rid, sent.result?.message_id ?? null])

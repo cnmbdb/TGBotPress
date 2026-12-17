@@ -1,3 +1,4 @@
+import { telegramVerificationOrigin, telegramVerificationUrl } from './verification-origin.js'
 import { createHash, randomBytes } from 'node:crypto'
 import type { PoolClient } from 'pg'
 type TelegramResult = { ok?: boolean; description?: string; result?: { message_id?: number } }
@@ -10,20 +11,10 @@ async function telegram(fetcher: typeof fetch, token: string, method: string, pa
     return await response.json() as TelegramResult
   } catch { return {ok:false,description:'Telegram API request failed'} }
 }
-function challengeUrl() {
-  const raw=process.env.PLATFORM_ORIGIN?.trim()
-  if(!raw)return undefined
-  try {
-    const url=new URL('/api/moderation',raw),env=(process.env.APP_ENV||'production').toLowerCase()
-    if(url.protocol!=='https:'&&!['local','dev','development'].includes(env))return undefined
-    url.search='';url.hash=''
-    return url
-  } catch { return undefined }
-}
 function escapeHtml(value:string) { return value.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!)) }
 
 export async function startAdVerificationChallenge(options:{client:PoolClient;fetcher?:typeof fetch;botRid:number;botToken:string;chatId:string;userId:string;message:ChallengeMessage;policy:ChallengePolicy}) {
-  const fetcher=options.fetcher??fetch,origin=challengeUrl()
+  const fetcher=options.fetcher??fetch,origin=telegramVerificationOrigin()
   if(!origin)return false
   const restricted=await telegram(fetcher,options.botToken,'restrictChatMember',{chat_id:options.chatId,user_id:options.userId,permissions:blockedPermissions,use_independent_chat_permissions:true})
   if(!restricted.ok)return false
@@ -47,7 +38,7 @@ export async function startAdVerificationChallenge(options:{client:PoolClient;fe
   const user=options.message.from??{},username=String(user.username??'').replace(/[^a-z0-9_]/gi,'')
   const rawName=[user.first_name,user.last_name].filter(Boolean).join(' ').trim(),name=escapeHtml(rawName||'用户'+options.userId)
   const mention=username?'@'+username:`<a href="tg://user?id=${encodeURIComponent(options.userId)}">${name}</a>`
-  const expires=Math.max(1,Math.ceil(timeout/60)),challenge=new URL(origin);challenge.searchParams.set('verify',token);const url=challenge.toString()
+  const expires=Math.max(1,Math.ceil(timeout/60)),url=telegramVerificationUrl(token)
   const sent=await telegram(fetcher,options.botToken,'sendMessage',{chat_id:options.chatId,text:`⚠️ ${mention} 的消息疑似广告，已暂时禁言。\n\n请在 <b>${expires} 分钟</b>内完成验证解除限制；超时未通过将被永久封禁并移出本群。`,parse_mode:'HTML',reply_markup:{inline_keyboard:[[{text:'前往 Mini App 验证并解除禁言',web_app:{url}}]]}})
   if(!sent.ok){
     await options.client.query("UPDATE t_telegram_verification SET status='failed',update_time=now() WHERE rid=$1",[id])

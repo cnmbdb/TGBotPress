@@ -206,3 +206,17 @@ TGBotPress/
 ## 许可证
 
 本项目采用 [Apache License 2.0](LICENSE)。
+
+
+### Telegram 群验证入口与管理后台分离
+
+后台域名保持 Cloudflare Access 保护，指向宿主的后台端口。为 Webhook 端口
+（默认 `8084`）配置独立 HTTPS 域名，并设置 `WEBHOOK_PUBLIC_ORIGIN`；
+如需明确指定链接的入口，可设置 `TELEGRAM_VERIFICATION_ORIGIN`。该地址不得是后台域名。
+代理只开放验证页的 GET/POST 和原有 Webhook、健康检查；不开放管理页面或 API。
+
+给验证域名单独配置一个允许该主机名的 Cloudflare Turnstile 小组件，将 Site Key 和
+Secret 作为部署变量 `TELEGRAM_VERIFICATION_TURNSTILE_SITE_KEY` 和
+`TELEGRAM_VERIFICATION_TURNSTILE_SECRET` 写入宿主。不要把 Secret 写进仓库。
+缺少这些配置时，公开验证不会放行。部署后请用新生成的 Telegram 验证消息测试；
+已经发送的旧消息不会自动替换 URL。

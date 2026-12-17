@@ -4,9 +4,9 @@ import { constants, createHash, generateKeyPairSync, publicEncrypt } from 'node:
 import { syncTelegramSupportUpdates, telegramSupportUpdateClaimable } from './telegram-support-updates.server'
 
 const token = '12345:Abcdefghijklmnopqrstuvwxyz_123'
-function saveEnv() { return [process.env.PLATFORM_TELEGRAM_ACTIONS, process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY, process.env.PLATFORM_ORIGIN, process.env.API_WEB_URL, process.env.TRON_RSA_PRIVATE_KEY] }
+function saveEnv() { return [process.env.PLATFORM_TELEGRAM_ACTIONS, process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY, process.env.PLATFORM_ORIGIN, process.env.API_WEB_URL, process.env.TRON_RSA_PRIVATE_KEY, process.env.WEBHOOK_PUBLIC_ORIGIN] }
 function restoreEnv(values: (string | undefined)[]) {
-  const keys = ['PLATFORM_TELEGRAM_ACTIONS','PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY','PLATFORM_ORIGIN','API_WEB_URL','TRON_RSA_PRIVATE_KEY']
+  const keys = ['PLATFORM_TELEGRAM_ACTIONS','PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY','PLATFORM_ORIGIN','API_WEB_URL','TRON_RSA_PRIVATE_KEY','WEBHOOK_PUBLIC_ORIGIN']
   keys.forEach((key, i) => values[i] == null ? delete process.env[key] : process.env[key] = values[i]!)
 }
 
@@ -1562,6 +1562,7 @@ test('verification /start token opens the matching Telegram Mini App challenge',
   process.env.PLATFORM_TELEGRAM_ACTIONS = 'true'
   process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY = 'true'
   process.env.PLATFORM_ORIGIN = 'https://platform.example.test'
+  process.env.WEBHOOK_PUBLIC_ORIGIN = 'https://webhook.example.test'
   const verifyToken = 'a'.repeat(64)
   const tokenHash = createHash('sha256').update(verifyToken).digest('hex')
   const update = { rid: 31, bot_rid: 7, update_body: { message: { message_id: 71, chat: { id: 55, type: 'private' }, from: { id: 55 }, text: `/start ${verifyToken}` } } }
@@ -1583,7 +1584,7 @@ test('verification /start token opens the matching Telegram Mini App challenge',
     } })
     assert.deepEqual(result, { skipped: false, processed: 1, failed: 0 })
     assert.deepEqual(telegram.map(row => row.method), ['deleteMessage', 'sendMessage'])
-    assert.equal(telegram[1].payload.reply_markup.inline_keyboard[0][0].web_app.url, `https://platform.example.test/api/moderation?verify=${verifyToken}`)
+    assert.equal(telegram[1].payload.reply_markup.inline_keyboard[0][0].web_app.url, `https://webhook.example.test/api/telegram/verify?verify=${verifyToken}`)
     assert.ok(sql.some(q => q.startsWith('UPDATE t_telegram_verification SET mini_app_message_id=$2')))
     assert.ok(sql.some(q => q.startsWith('UPDATE t_platform_telegram_update')))
   } finally { restoreEnv(env) }
@@ -1669,6 +1670,7 @@ test('support captcha exposes a Telegram WebApp verification button with the con
   process.env.PLATFORM_TELEGRAM_ACTIONS = 'true'
   process.env.PLATFORM_TELEGRAM_UPDATE_DISPATCH_READY = 'true'
   process.env.PLATFORM_ORIGIN = 'https://platform.example.test'
+  process.env.WEBHOOK_PUBLIC_ORIGIN = 'https://webhook.example.test'
   let markup: any
   const update = { rid: 5, bot_rid: 7, update_body: { message: { message_id: 11, chat: { id: 55, type: 'private' }, from: { id: 55 }, text: '人工客服' } } }
   const pool = { query: async (q: string) => {
@@ -1682,7 +1684,7 @@ test('support captcha exposes a Telegram WebApp verification button with the con
   try {
     const result = await syncTelegramSupportUpdates({ pool: pool as never, fetcher: async (_input, init) => { markup = JSON.parse(String(init?.body)).reply_markup; return Response.json({ ok: true, result: { message_id: 45 } }) } })
     assert.deepEqual(result, { skipped: false, processed: 1, failed: 0 })
-    assert.equal(markup.inline_keyboard[0][0].web_app.url.startsWith('https://platform.example.test/api/moderation?verify='), true)
+    assert.equal(markup.inline_keyboard[0][0].web_app.url.startsWith('https://webhook.example.test/api/telegram/verify?verify='), true)
   } finally { restoreEnv(env) }
 })
 
