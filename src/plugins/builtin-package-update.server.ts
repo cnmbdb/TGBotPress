@@ -1,9 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { builtinPluginRoot } from '../../scripts/builtin-plugin-storage.mjs'
+import { readBuiltinPluginContract } from '../../scripts/builtin-plugin-contract.mjs'
+import { applyBuiltinPluginMigrations } from '../../scripts/builtin-plugin-migrations.mjs'
+import { db } from '../server/db.server'
 import { pluginCatalog } from './catalog'
 
 const execFileAsync = promisify(execFile)
@@ -28,9 +31,6 @@ export function requestBuiltinPluginRuntimeReload(pluginId: string, version: str
   }
 }
 
-function root() {
-  return resolve(process.env.PLATFORM_PLUGIN_DIR || join(process.env.MEDIA_STORAGE_ROOT || process.cwd(), 'plugin-overrides'))
-}
 export async function loadedBuiltinPluginVersion(pluginId: string) {
   const packageName = builtinPackageNames.get(pluginId)
   if (!packageName) return null
@@ -54,6 +54,8 @@ export function builtinPluginUpdateFailure(error: unknown) {
   if (/^plugin_update_(metadata_invalid|tarball_origin_invalid|package_too_large|integrity_mismatch|package_identity_mismatch|export_identity_mismatch|host_range_invalid|host_incompatible)$/.test(exact)) {
     return { code: exact, message: '插件包未通过完整性或兼容性校验，当前版本未更改' }
   }
+  if (/^plugin_update_(runtime_contract|peer_unavailable)$/.test(exact)) return {code:exact,message:'插件不符合当前宿主的运行接口，当前版本未更改'}
+  if (/^plugin_update_migration/.test(exact)) return {code:exact,message:'插件的数据库升级未通过，当前版本未更改'}
   if (exact === 'plugin_update_npm_install') {
     return { code: exact, message: 'npm 安装插件依赖失败，当前版本未更改' }
   }
@@ -77,36 +79,58 @@ export async function installBuiltinNpmPackageUpdate(pluginId: string, version: 
   const digest = createHash('sha512').update(bytes).digest()
   const actualIntegrity = `sha512-${digest.toString('base64')}`
   if (actualIntegrity !== metadata.dist.integrity) throw new Error('plugin_update_integrity_mismatch')
-  const versionDir = join(root(), pluginId, `${version.replaceAll('.', '_')}-${digest.toString('hex').slice(0, 24)}`)
-  await mkdir(versionDir, { recursive: true })
-  const archivePath = join(versionDir, 'package.tgz')
-  await writeFile(archivePath, bytes)
-  // Keep npm in the host app root: production NODE_OPTIONS may preload host
-  // dependencies such as reflect-metadata, which are unavailable in the empty staging dir.
+  const root=builtinPluginRoot()
+  const pluginRoot=join(root,pluginId)
+  await mkdir(pluginRoot,{recursive:true,mode:0o750})
+  await mkdir(join(root,'.npm-cache'),{recursive:true,mode:0o750})
+  const canonical=await realpath(root)
+  if(await realpath(pluginRoot)!==join(canonical,pluginId) || await realpath(join(root,'.npm-cache'))!==join(canonical,'.npm-cache')) throw new Error('plugin_update_runtime_contract')
+  const versionDir=await mkdtemp(join(pluginRoot,`${version.replaceAll('.', '_')}-${digest.toString('hex').slice(0,12)}-`))
+  const archivePath=join(versionDir,'package.tgz')
+  let markerTemp: string|undefined
+  let installed=false
   try {
-    // Use bounded staging and a writable cache on the plugin volume, not the container user's default home.
-    const cacheDir = join(root(), '.npm-cache')
-    await execFileAsync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--cache', cacheDir, '--prefix', versionDir, archivePath], { cwd: process.cwd(), timeout: 90_000 })
-  } catch (error) {
-    const detail = error && typeof error === 'object' && 'stderr' in error ? String(error.stderr) : ''
-    if (/\b(?:EACCES|EPERM|EROFS)\b/.test(detail)) throw new Error('plugin_update_npm_storage')
-    if (error && typeof error === 'object' && 'code' in error && ['EACCES','EPERM','EROFS'].includes(String(error.code))) throw error
-    throw new Error('plugin_update_npm_install')
+    await writeFile(archivePath,bytes,{flag:'wx',mode:0o600})
+    try {
+      const args=['install','--ignore-scripts','--no-audit','--no-fund','--omit=dev','--cache',join(root,'.npm-cache'),'--prefix',versionDir]
+      if(pluginId==='groups')args.push('--legacy-peer-deps')
+      await execFileAsync('npm',[...args,archivePath],{cwd:process.cwd(),timeout:90_000})
+    } catch(error) {
+      const detail=error&&typeof error==='object'&&'stderr'in error?String(error.stderr):''
+      if(/\b(?:EACCES|EPERM|EROFS)\b/.test(detail))throw new Error('plugin_update_npm_storage')
+      if(error&&typeof error==='object'&&'code'in error&&['EACCES','EPERM','EROFS'].includes(String(error.code)))throw error
+      throw new Error('plugin_update_npm_install')
+    }
+    const packageRoot=join(versionDir,'node_modules',...packageName.split('/'))
+    if(pluginId==='groups') {
+      // Share the host's React and other peers, or web/worker could see different singletons.
+      const pkg=JSON.parse(await readFile(join(packageRoot,'package.json'),'utf8')) as {peerDependencies?:Record<string,string>}
+      const peers=new Set(['@tgbotpress/plugin-sdk','zod','react','@tanstack/react-query','lucide-react'])
+      for(const peer of Object.keys(pkg.peerDependencies??{})) {
+        if(!peers.has(peer))throw new Error('plugin_update_peer_unavailable')
+        const from=join(process.cwd(),'node_modules',...peer.split('/'))
+        const to=join(versionDir,'node_modules',...peer.split('/'))
+        const m=JSON.parse(await readFile(join(from,'package.json'),'utf8').catch(()=>{throw new Error('plugin_update_peer_unavailable')}))
+        if(m.name!==peer)throw new Error('plugin_update_peer_unavailable')
+        const existing=await lstat(to).catch(error=>{if(error?.code!=='ENOENT')throw error;return null})
+        if(existing)throw new Error('plugin_update_peer_unavailable')
+        await mkdir(dirname(to),{recursive:true})
+        await symlink(from,to,'dir')
+      }
+    }
+    const {manifest}=await readBuiltinPluginContract(packageRoot,pluginId,version,{preflight:true})
+    try { await applyBuiltinPluginMigrations({pool:db,pluginId,packageRoot,migrations:manifest.migrations}) }
+    catch { throw new Error('plugin_update_migration_failed') }
+    const markerPath=join(pluginRoot,'active.json')
+    markerTemp=`${markerPath}.${randomUUID()}.tmp`
+    await writeFile(markerTemp,JSON.stringify({pluginId,packageName,version,installPath:versionDir}),{flag:'wx',mode:0o600})
+    await rename(markerTemp,markerPath)
+    installed=true
+    return {pluginId,packageName,version,installPath:versionDir}
+  } finally {
+    if(!installed) {
+      if(markerTemp)await rm(markerTemp,{force:true}).catch(()=>undefined)
+      await rm(versionDir,{recursive:true,force:true}).catch(()=>undefined)
+    }
   }
-  const packageRoot = join(versionDir, 'node_modules', ...packageName.split('/'))
-  const packageJson = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8')) as { name?: unknown; version?: unknown }
-  if (packageJson.name !== packageName || packageJson.version !== version) throw new Error('plugin_update_package_identity_mismatch')
-  const entry = join(packageRoot, 'src', 'index.js')
-  const imported = await import(`${pathToFileURL(entry).href}?update-check=${randomUUID()}`) as { manifest?: { id?: string; version?: string; hostRange?: string } }
-  if (imported.manifest?.id !== pluginId || imported.manifest.version !== version) throw new Error('plugin_update_export_identity_mismatch')
-  const range = /^>=(\d+)\.(\d+)\.(\d+) <(\d+)\.(\d+)\.(\d+)$/u.exec(imported.manifest.hostRange ?? '')
-  if (!range) throw new Error('plugin_update_host_range_invalid')
-  const current = [1, 0, 0], minimum = range.slice(1, 4).map(Number), maximum = range.slice(4, 7).map(Number)
-  const compare = (a: number[], b: number[]) => a[0]! - b[0]! || a[1]! - b[1]! || a[2]! - b[2]!
-  if (compare(current, minimum) < 0 || compare(current, maximum) >= 0) throw new Error('plugin_update_host_incompatible')
-  const markerPath = join(root(), pluginId, 'active.json')
-  const temporaryPath = `${markerPath}.${randomUUID()}.tmp`
-  await writeFile(temporaryPath, JSON.stringify({ pluginId, packageName, version, installPath: versionDir }), { flag: 'wx', mode: 0o600 })
-  await rename(temporaryPath, markerPath)
-  return { pluginId, packageName, version, installPath: versionDir }
 }

@@ -1,12 +1,13 @@
 {
   "name": "@tgbotpress/platform",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "",
   "main": "index.js",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "dev:all": "node scripts/dev-all.mjs",
     "build": "vite build",
+    "build:plugin:groups": "node scripts/build-groups-runtime.mjs && node scripts/build-groups-browser.mjs",
     "typecheck": "tsc --noEmit",
     "db:migrate": "tsx scripts/migrate.ts",
     "test": "tsx --test src/server/*.test.ts && node --test scripts/*.test.mjs",

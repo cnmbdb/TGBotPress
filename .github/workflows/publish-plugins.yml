@@ -89,7 +89,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -eu
-          for plugin in sdk groups transit energy monitor collection shop cloneproxy; do
+          for plugin in sdk transit energy monitor collection shop cloneproxy; do
             dir="packages/plugin-$plugin"
             name=$(node -p "require('./$dir/package.json').name")
             version=$(node -p "require('./$dir/package.json').version")

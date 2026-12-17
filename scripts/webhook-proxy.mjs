@@ -9,7 +9,7 @@ return createServer((incoming, outgoing) => {
   const rawPath = (incoming.url || '/').split('?', 1)[0]
   const isWebhook = incoming.method === 'POST' && (rawPath === '/api/telegram/getdata' || rawPath === '/api/telegram/webhook')
   const isHealth = (incoming.method === 'GET' || incoming.method === 'HEAD') && rawPath === '/api/health'
-  const isVerification = (incoming.method === 'GET' || incoming.method === 'POST') && rawPath === '/api/telegram/verify'
+  const isVerification = (['GET','HEAD','POST'].includes(incoming.method)) && rawPath === '/api/telegram/verify'
   const isClawAsset = (incoming.method === 'GET' || incoming.method === 'HEAD') &&
     /^\/captcha\/(?:playcaptcha\.(?:js|css)|telegram-proof\.js|toys\/(?:bear|bunny|cat|dino|duck|fox|frog|panda|penguin|puppy|unicorn|whale)\.png)$/.test(rawPath)
   if (!isWebhook && !isHealth && !isVerification && !isClawAsset) {

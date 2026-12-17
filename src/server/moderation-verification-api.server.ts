@@ -1,4 +1,4 @@
-import { createVerificationApi as createBundledVerificationApi } from '../../packages/plugin-groups/src/verification-api.source'
+import { createVerificationApi, verificationAsset } from '@tgbotpress/plugin-groups/verification-api'
 import { telegramVerificationChallenge } from "./telegram-verification-challenge.server"
 
 import { db } from './db.server'
@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url'
 import { cookie, cookies, digest, equalTokens, isToken } from './security'
 import { sendVerifiedJoinNotification } from './telegram-join-updates.server'
 config({ path: fileURLToPath(new URL('../../../.env', import.meta.url)), quiet: true })
-export const telegramVerificationApi = createBundledVerificationApi({ db, cookie, cookies, digest, equalTokens, isToken, sendVerifiedJoinNotification })
+export const telegramVerificationApi = createVerificationApi({ db, cookie, cookies, digest, equalTokens, isToken, sendVerifiedJoinNotification })
 
-export const publicTelegramVerificationApi = createBundledVerificationApi(
+export const publicTelegramVerificationApi = createVerificationApi(
   { db, cookie, cookies, digest, equalTokens, isToken, sendVerifiedJoinNotification },
   telegramVerificationChallenge(),
 )
+
+export { verificationAsset }

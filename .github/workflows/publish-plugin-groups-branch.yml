@@ -6,6 +6,9 @@ on:
     paths:
       - 'packages/plugin-groups/**'
       - 'src/server/group-import.test.mjs'
+      - 'scripts/build-groups-browser.mjs'
+      - 'scripts/build-groups-runtime.mjs'
+      - 'scripts/builtin-plugin-contract.mjs'
       - '.github/workflows/publish-plugin-groups-branch.yml'
 
 permissions:
@@ -20,6 +23,18 @@ jobs:
     if: github.ref == 'refs/heads/plugin/groups' && github.repository == 'cnmbdb/TGBotPress'
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tg_moderation_test_groups
+          POSTGRES_PASSWORD: integration-test
+          POSTGRES_DB: tg_moderation_test_groups
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tg_moderation_test_groups -d tg_moderation_test_groups"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,8 +46,16 @@ jobs:
           registry-url: https://registry.npmjs.org
           scope: '@tgbotpress'
       - run: npm ci --ignore-scripts
-      - name: Test group discovery
-        run: node --test src/server/group-import.test.mjs
+      - name: Verify browser assets and group runtime
+        run: |
+          npm run build:plugin:groups
+          git diff --exit-code -- packages/plugin-groups/assets/admin packages/plugin-groups/src
+          node --test src/server/group-import.test.mjs scripts/builtin-plugin-overrides.test.mjs scripts/builtin-plugin-storage.test.mjs
+          node --import tsx --test src/server/telegram-join-updates.test.ts src/server/telegram-verification-challenge.test.ts
+      - name: Verify independent upgrade and rollback on PostgreSQL
+        run: node --import tsx --test src/plugins/builtin-group-independent-update.integration.ts
+        env:
+          TG_GROUP_UPDATE_TEST_DB_URL: postgres://tg_moderation_test_groups:integration-test@127.0.0.1:5432/tg_moderation_test_groups
       - name: Version and pack the Groups plugin
         id: pack
         working-directory: packages/plugin-groups

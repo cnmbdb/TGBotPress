@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { can, identity, run } from './api.server'
 import { db } from './db.server'
 import { pluginCatalog } from '../plugins/catalog'
@@ -39,6 +41,17 @@ function compareStableVersions(left: string, right: string) {
 export function pluginStatusApi(request: Request) {
   return run(async () => {
     const user = await identity(request)
+    const groupUi = new URL(request.url).searchParams.get('groupsUi')
+    if (groupUi !== null) {
+      if (request.method !== 'GET') return new Response(null,{status:405,headers:{...headers,Allow:'GET'}})
+      const pages: Record<string,string> = {groups:'group',users:'user','recharge-orders':'rechargeorder','recharge-trades':'rechargetrade',moderation:'moderation'}
+      const style = groupUi==='theme'
+      if (!style && !Object.hasOwn(pages,groupUi)) return new Response(null,{status:404,headers})
+      if (!(style ? Object.values(pages).some(page=>can(user,'',`admin.groupuser.${page}.index`)) : can(user,'',`admin.groupuser.${pages[groupUi]}.index`))) return new Response(null,{status:403,headers})
+      const source = await readFile(resolve(process.cwd(),'node_modules/@tgbotpress/plugin-groups/assets/admin',style?'theme.css':groupUi+'.mjs'),'utf8').catch(()=>null)
+      return source===null ? new Response(null,{status:404,headers})
+        : new Response(source,{headers:{...headers,'Content-Type':style?'text/css; charset=utf-8':'text/javascript; charset=utf-8','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'}})
+    }
     if (request.method === 'POST') {
       const expected = process.env.PLATFORM_ORIGIN ? new URL(process.env.PLATFORM_ORIGIN).origin : ''
       if (!expected || request.headers.get('origin') !== expected || !request.headers.get('content-type')?.startsWith('application/json')) return Response.json({ message: '请求来源无效' }, { status: 403, headers })

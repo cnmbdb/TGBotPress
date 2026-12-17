@@ -1,6 +1,6 @@
 {
   "name": "@tgbotpress/plugin-groups",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "type": "module",
   "exports": {
     ".": {
@@ -138,10 +138,16 @@
     "./recharge-trades-page.js": {
       "types": "./src/recharge-trades-page.d.ts",
       "import": "./src/recharge-trades-page.js"
+    },
+    "./join-runtime": {
+      "types": "./src/join-runtime.d.ts",
+      "import": "./src/join-runtime.js"
     }
   },
   "files": [
-    "src"
+    "src",
+    "assets",
+    "migrations"
   ],
   "engines": {
     "node": ">=22"

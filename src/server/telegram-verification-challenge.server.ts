@@ -1,4 +1,4 @@
-import { telegramVerificationOrigin, telegramVerificationPath } from '../../packages/plugin-groups/src/verification-origin.js'
+import { telegramVerificationOrigin, telegramVerificationPath } from '@tgbotpress/plugin-groups/verification-origin'
 
 export function telegramVerificationChallenge(fetcher: typeof fetch = fetch) {
   const getSiteKey = () => process.env.TELEGRAM_VERIFICATION_TURNSTILE_SITE_KEY?.trim()

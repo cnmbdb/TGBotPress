@@ -28,6 +28,7 @@
   "include": [
     "src",
     "packages/plugin-energy/ui-src",
+    "packages/plugin-groups/src/moderation-page.source.tsx",
     "vite.config.ts",
     "scripts"
   ]

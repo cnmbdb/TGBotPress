@@ -1,5 +1,5 @@
 import { respondToJoinButton, sendJoinPrivatePrompt } from './telegram-join-updates.server'
-import { telegramVerificationUrl } from '../../packages/plugin-groups/src/verification-origin.js'
+import { telegramVerificationUrl } from '@tgbotpress/plugin-groups/verification-origin'
 import { effectiveShopPrice as packageEffectiveShopPrice, shopMoney as packageShopMoney } from '@tgbotpress/plugin-shop/pricing.js'
 import type { Pool } from 'pg'
 import { constants, createPrivateKey, privateDecrypt, randomBytes, randomInt, type KeyObject } from 'node:crypto'

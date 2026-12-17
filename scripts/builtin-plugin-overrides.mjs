@@ -1,7 +1,8 @@
 import { cp, copyFile, lstat, mkdir, readFile, readlink, realpath, rename, rm, symlink, unlink } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 
-const packageIds = ['groups', 'transit', 'energy', 'premium', 'monitor', 'collection', 'shop', 'cloneproxy']
+import { readBuiltinPluginContract } from './builtin-plugin-contract.mjs'
+import { builtinPluginIds as packageIds, builtinPluginRoot } from './builtin-plugin-storage.mjs'
 
 async function slotPaths(packageName) {
   const appRoot = await realpath(process.cwd())
@@ -69,6 +70,9 @@ async function activatePluginOverride(root, pluginId) {
   if (!rel || rel.startsWith('..') || resolve(pluginRoot, rel) !== packageRoot) throw new Error('plugin_update_path_invalid')
   const packageJson = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
   if (packageJson.name !== packageName || packageJson.version !== marker.version) throw new Error('plugin_update_package_mismatch')
+  const resolvedRoot=await realpath(pluginRoot), resolvedPackage=await realpath(packageRoot)
+  if(relative(resolvedRoot,resolvedPackage).startsWith('..') || resolvedPackage!==resolve(resolvedRoot,rel)) throw new Error('plugin_update_path_invalid')
+  if (pluginId==='groups') await readBuiltinPluginContract(packageRoot,pluginId,marker.version,{preflight:true})
   await setPackageEntry(packageName, packageRoot, marker.version)
 }
 
@@ -82,10 +86,13 @@ async function restoreBundledPackage(pluginId) {
 }
 
 export async function activateBuiltinPackageOverrides() {
-  const root = resolve(process.env.PLATFORM_PLUGIN_DIR || join(process.env.MEDIA_STORAGE_ROOT || process.cwd(), 'plugin-overrides'))
+  const root = builtinPluginRoot()
   for (const pluginId of packageIds) {
     const markerPath = join(root, pluginId, 'active.json')
-    try { await lstat(markerPath) } catch (error) { if (error?.code === 'ENOENT') continue; throw error }
+    try { await lstat(markerPath) } catch (error) {
+      if (error?.code !== 'ENOENT') console.warn(`Unable to read plugin override storage for ${pluginId}; keeping the bundled package`,error?.code)
+      continue
+    }
     try {
       await activatePluginOverride(root, pluginId)
     } catch (error) {

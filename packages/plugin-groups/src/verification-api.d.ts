@@ -16,4 +16,5 @@ export type PublicVerification = {
 };
 export declare const joinClawTarget: (tokenHash: string) => string;
 export declare function isSignedTelegramUser(initData: unknown, botToken: string, userId: string, now?: number): boolean;
+export declare function verificationAsset(request: Request, name: string): Promise<Response>;
 export declare function createVerificationApi(host: VerificationHost, publicVerification?: PublicVerification): (request: Request) => Promise<Response>;

@@ -5,7 +5,7 @@ import { packageNameForPlugin } from './install-records.server'
 
 type PluginManifest = { id: string; version: string; hostRange?: string }
 type RuntimeModule = { manifest?: PluginManifest; plugin?: unknown }
-const hostVersion = '1.0.0'
+import { builtinPluginHostVersion as hostVersion } from '../../scripts/builtin-plugin-contract.mjs'
 
 function compatibleHost(range: string | undefined) {
   if (!range) return false

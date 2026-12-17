@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+import { manifest } from './index.js'
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Pool } from 'pg'
 export type VerificationHost = {
@@ -54,6 +56,16 @@ async function readJoinProof(request: Request): Promise<{initData?: unknown; toy
     return proof && typeof proof === 'object' ? proof : null
   } catch { return null } finally { reader.releaseLock() }
 }
+// Assets are shipped with the active plugin; the public gateway is still a fixed host route.
+export async function verificationAsset(request: Request, name: string) {
+  if (!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}})
+  if (name!=='playcaptcha.js' && name!=='playcaptcha.css' && !CLAW_TOYS.some(toy=>name===`toys/${toy}.png`)) return new Response(null,{status:404})
+  try {
+    const bytes=await readFile(new URL('../assets/verification/'+name,import.meta.url))
+    const type=name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'image/png'
+    return new Response(request.method==='HEAD'?null:new Uint8Array(bytes),{headers:{'content-type':type,'cache-control':'no-cache','x-content-type-options':'nosniff'}})
+  } catch { return new Response(null,{status:404}) }
+}
 export function createVerificationApi(host: VerificationHost, publicVerification?: PublicVerification) {
 const { db, cookie, cookies, digest, equalTokens, isToken, sendVerifiedJoinNotification } = host
 const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' }
@@ -74,18 +86,19 @@ function result(message: string, status = 200, speech?: Speech) { return Respons
 function tokenFrom(request: Request) { const token = new URL(request.url).searchParams.get('verify'); return isToken(token) ? token : null }
 function tokenPage(status: string, type: string, completeUrl: string, challenge?: {siteKey?: string; tokenHash: string; nonce: string; joinTarget?: string; joinSpeech?: string|null}) {
   const nonce = challenge ? ` nonce="${escapeHtml(challenge.nonce)}"` : ''
+  const assetBase = challenge?.joinTarget ? '/api/telegram/verify?asset=' : '/captcha/'
   const ready = status === 'pending'
   const content = ready
-    ? `<div id="playcaptcha-root" data-complete-url="${escapeHtml(completeUrl)}" data-asset-base="/captcha/toys/"${challenge?.joinTarget ? ` data-join-target="${escapeHtml(challenge.joinTarget)}"` : ''}></div><div id="verification-feedback" role="status" aria-live="polite"></div>`
+    ? `<div id="playcaptcha-root" data-complete-url="${escapeHtml(completeUrl)}" data-asset-base="${assetBase}toys/"${challenge?.joinTarget ? ` data-join-target="${escapeHtml(challenge.joinTarget)}"` : ''}></div><div id="verification-feedback" role="status" aria-live="polite"></div>`
     : status === 'verified'
       ? `<section class="verification-state"><h1>验证已完成</h1><p>${escapeHtml(challenge?.joinTarget ? speechMessage(challenge.joinSpeech) : '可以关闭此页面并返回 Telegram。')}</p></section>`
       : `<section class="verification-state"><h1>验证链接已失效</h1><p>${type === 'ad_challenge' ? '违规验证已超时，系统将按照群组策略执行永久封禁并移出群组。' : '请返回 Telegram 重新发起验证。'}</p></section>`
   const appScript = `<script${nonce}>(()=>{const app=window.Telegram&&window.Telegram.WebApp;if(!app)return;app.ready();app.expand();app.setHeaderColor('#edf1f3');app.setBackgroundColor('#edf1f3');const feedback=document.getElementById('verification-feedback');if(feedback)new MutationObserver(()=>{if(feedback.textContent.includes('验证通过'))setTimeout(()=>app.close(),650)}).observe(feedback,{childList:true,characterData:true,subtree:true})})()</script>`
-  const captchaScript = ready ? `<script${nonce} src="/captcha/playcaptcha.js${challenge?.joinTarget ? '?v=join-2' : ''}" defer></script>` : ''
+  const captchaScript = ready ? `<script${nonce} src="${assetBase}playcaptcha.js${challenge?.joinTarget ? '&amp;v='+manifest.version : ''}" defer></script>` : ''
   const provider = ready && challenge?.siteKey ? `<script${nonce} defer src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script>
     <script${nonce} src="/captcha/telegram-proof.js" defer></script>` : ''
   const providerData = ready && challenge?.siteKey ? `<div id="telegram-proof" data-site-key="${escapeHtml(challenge.siteKey)}" data-cdata="${escapeHtml(challenge.tokenHash)}"></div>` : ''
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="csrf-token" content="native-verification"><title>Telegram 人机验证</title><link rel="stylesheet" href="/captcha/playcaptcha.css"><script src="https://telegram.org/js/telegram-web-app.js"${nonce}></script><style${nonce}>:root{color-scheme:light;--clawcap-bg:#fff;--clawcap-ink:#17191c;--clawcap-muted:#69707a;--clawcap-accent:#176b87;--clawcap-action:#e34b55}*{box-sizing:border-box}html,body{min-height:100%;margin:0;background:#edf1f3;color:#17191c;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}body{min-height:100vh;min-height:var(--tg-viewport-stable-height,100svh);display:flex;align-items:flex-start;justify-content:center;padding:max(12px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));overflow-x:hidden}.verification-shell{display:flex;width:min(100%,430px);margin:auto;flex-direction:column;align-items:center}.verification-brand{width:100%;margin:0 0 12px;color:#4d5963;font-size:13px;text-align:center}#playcaptcha-root{display:flex;width:100%;align-items:flex-start;justify-content:center}.verification-state{padding:28px 24px;border:1px solid #d8dee2;border-radius:12px;background:#fff;text-align:center;box-shadow:0 12px 35px #18242d14}.verification-state h1{margin:0 0 8px;font-size:20px}.verification-state p{margin:0;color:#69707a;font-size:14px;line-height:1.6}#verification-feedback{width:100%;min-height:24px;margin-top:10px;color:#176b87;font-size:13px;text-align:center}@media(max-height:760px){:root{--captcha-mini-scale:.88}.verification-brand{margin-bottom:8px}}@media(max-width:380px){:root{--captcha-mini-scale:.82}}@media(max-height:660px){:root{--captcha-mini-scale:.78}.verification-brand{font-size:12px}}</style>${provider}${captchaScript}</head><body><main class="verification-shell"><p class="verification-brand">Telegram 安全验证</p>${content}${providerData}</main>${appScript}</body></html>`
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="csrf-token" content="native-verification"><title>Telegram 人机验证</title><link rel="stylesheet" href="${assetBase}playcaptcha.css"><script src="https://telegram.org/js/telegram-web-app.js"${nonce}></script><style${nonce}>:root{color-scheme:light;--clawcap-bg:#fff;--clawcap-ink:#17191c;--clawcap-muted:#69707a;--clawcap-accent:#176b87;--clawcap-action:#e34b55}*{box-sizing:border-box}html,body{min-height:100%;margin:0;background:#edf1f3;color:#17191c;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}body{min-height:100vh;min-height:var(--tg-viewport-stable-height,100svh);display:flex;align-items:flex-start;justify-content:center;padding:max(12px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));overflow-x:hidden}.verification-shell{display:flex;width:min(100%,430px);margin:auto;flex-direction:column;align-items:center}.verification-brand{width:100%;margin:0 0 12px;color:#4d5963;font-size:13px;text-align:center}#playcaptcha-root{display:flex;width:100%;align-items:flex-start;justify-content:center}.verification-state{padding:28px 24px;border:1px solid #d8dee2;border-radius:12px;background:#fff;text-align:center;box-shadow:0 12px 35px #18242d14}.verification-state h1{margin:0 0 8px;font-size:20px}.verification-state p{margin:0;color:#69707a;font-size:14px;line-height:1.6}#verification-feedback{width:100%;min-height:24px;margin-top:10px;color:#176b87;font-size:13px;text-align:center}@media(max-height:760px){:root{--captcha-mini-scale:.88}.verification-brand{margin-bottom:8px}}@media(max-width:380px){:root{--captcha-mini-scale:.82}}@media(max-height:660px){:root{--captcha-mini-scale:.78}.verification-brand{font-size:12px}}</style>${provider}${captchaScript}</head><body><main class="verification-shell"><p class="verification-brand">Telegram 安全验证</p>${content}${providerData}</main>${appScript}</body></html>`
 }
 async function telegram(botToken: string, method: string, payload: Record<string, unknown>) {
   if (process.env.PLATFORM_TELEGRAM_ACTIONS !== 'true') return { ok: false, description: '当前开发环境 Telegram 操作已关闭' }
