@@ -1,5 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
 import {createHmac,randomBytes} from 'node:crypto'
 import pg from 'pg'
 import {digest} from './security'
@@ -32,6 +33,9 @@ for(const sql of [
  'CREATE TABLE t_telegram_bot_keyboard(rid int PRIMARY KEY,keyboard_name text,keyboard_icon_custom_emoji_id text,keyboard_style text,keyboard_type int,inline_type int,keyboard_value text,status int,seq_sn int)',
 "CREATE TABLE t_telegram_moderated_member(rid bigserial PRIMARY KEY,bot_rid int,chat_id bigint,user_id bigint,action varchar(30),restricted_until timestamp,status varchar(20),update_time timestamp)"
 ])await pool.query(sql)
+for (const name of ['006-platform-telegram-inbox.sql','050-telegram-join-event-identity.sql']) {
+  await pool.query(await readFile(new URL('../../migrations/'+name, import.meta.url),'utf8'))
+}
 await pool.query("INSERT INTO t_sys_config(config_key,config_val) VALUES('license_activation','{\"auth_code\":\"fixture\"}')")
 await pool.query("INSERT INTO t_admin(id,name,password) VALUES(1,'moderation-admin','x')")
 await pool.query("INSERT INTO t_admin_device_session(rid,admin_id,session_hash,login_time,last_seen_at,expires_at) VALUES(11,1,repeat('a',64),now(),now(),now()+interval '1 day')")
@@ -44,6 +48,7 @@ await pool.query("INSERT INTO t_telegram_bot(rid,bot_username,bot_admin_username
 await pool.query("INSERT INTO t_telegram_bot_group(rid,bot_rid,group_type,tg_groupid,tg_groupusername,tg_groupnickname,status,is_admin,follow_count) VALUES(17,7,'supergroup',-1001234567890,'test_group','Test Group',1,'Y',5)")
 const {moderationApi}=await import('./moderation-api.server')
 const {publicTelegramVerificationApi}=await import('./moderation-verification-api.server')
+const {syncTelegramJoinUpdates}=await import('./telegram-join-updates.server')
 async function call(method='GET',body?:unknown,origin='https://moderation.test'){const headers:Record<string,string>={cookie:'tg_platform_session='+token};let requestBody:BodyInit|undefined;if(method==='POST'){headers.origin=origin;headers['content-type']='application/json';requestBody=JSON.stringify(body)}const response=await moderationApi(new Request('https://moderation.test/api/moderation',{method,headers,body:requestBody}));return{response,data:await response.json() as Record<string,any>}}
 const group={action:'save_group',bot_rid:7,tg_groupid:'-1001234567890',join_captcha_enabled:true,group_moderation_enabled:true,block_forwarded_messages:true,no_avatar_captcha_enabled:true,no_username_captcha_enabled:false,new_account_captcha_enabled:true,new_account_max_age_seconds:86400,ad_keywords:'spam, giveaway',ad_keywords_auto_upload:false,ad_keywords_auto_sync:false,ad_action:'restrict',ad_restrict_duration_minutes:10,verification_timeout_seconds:180,ad_verification_timeout_minutes:30,rate_limit_count:6,rate_limit_window_seconds:10}
 try{
@@ -89,11 +94,29 @@ try{
   await pool.query("UPDATE t_telegram_bot SET bot_token='12345:Abcdefghijklmnopqrstuvwxyz_123' WHERE rid=7")
   await pool.query("INSERT INTO t_telegram_bot_keyreply(rid,bot_rid,key_type,status,reply_content,reply_photo) VALUES(1,7,2,0,'欢迎加入','')")
   const calls:Array<{method:string;payload:Record<string,any>}> = []
-  globalThis.fetch=async(input,init)=>{const method=String(input).split('/').pop()||'';const payload=JSON.parse(String(init?.body||'{}'));calls.push({method,payload});return method==='getChatMember'?Response.json({ok:true,result:{user:{first_name:'新成员',username:'new_member'}}}):Response.json({ok:true,result:{message_id:901}})}
+  const approvalTime = Math.floor(Date.now()/1000)
+  const chat = {id:-1001234567890,type:'supergroup'}
+  const enqueue=async(update:Record<string,unknown>)=>pool.query('INSERT INTO t_platform_telegram_update(bot_rid,update_id,update_body) VALUES(7,$1,$2)',[update.update_id,JSON.stringify(update)])
+  const joinNotice=(update_id:number,date:number,id:number)=>({update_id,message:{chat,date,new_chat_members:[{id,first_name:'New',username:'new_member'}]}})
+  async function worker() {
+    const result=await syncTelegramJoinUpdates({pool,enabled:true,fetcher:globalThis.fetch,logger:{error(){}}})
+    assert.deepEqual(result,{skipped:false,processed:1,failed:0})
+  }
+  let exerciseInFlight=true
+  globalThis.fetch=async(input,init)=>{
+   const method=String(input).split('/').pop()||'',payload=JSON.parse(String(init?.body||'{}'))
+   calls.push({method,payload})
+   if(method==='approveChatJoinRequest' && exerciseInFlight){
+    exerciseInFlight=false
+    await enqueue(joinNotice(120,approvalTime,902))
+    await worker()
+   }
+   return method==='getChatMember'?Response.json({ok:true,result:{user:{first_name:'新成员',username:'new_member'}}}):Response.json({ok:true,result:{message_id:901}})
+  }
   async function verify(type:'join_request'|'join_member',userId:number){
    const rawToken=randomBytes(32).toString('hex'),tokenHash=digest(rawToken)
    await pool.query("INSERT INTO t_telegram_verification(token_hash,bot_rid,chat_id,user_id,user_chat_id,verification_type,status,expires_at,create_time,update_time) VALUES($1,7,-1001234567890,$2,$2,$3,'pending',now()+interval '15 minutes',now(),now())",[tokenHash,userId,type])
-   await pool.query('UPDATE t_telegram_verification SET verification_message_id=110,mini_app_message_id=111 WHERE token_hash=$1',[tokenHash])
+   await pool.query('UPDATE t_telegram_verification SET verification_message_id=110,mini_app_message_id=111,join_update_id=$2,join_event_at=to_timestamp($3),join_event_source=$4 WHERE token_hash=$1',[tokenHash,userId===902 ? 110 : 200,approvalTime,type==='join_request' ? 'request' : 'member'])
    const url='https://webhook.moderation.test/api/telegram/verify?verify='+rawToken,show=await publicTelegramVerificationApi(new Request(url)),session=show.headers.get('set-cookie')?.split(';')[0]
    assert.ok(session)
    const initData=new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)),user:JSON.stringify({id:userId})})
@@ -108,10 +131,26 @@ try{
    assert.equal(calls[4].payload.chat_id,'-1001234567890')
    assert.equal(calls[4].payload.text,'欢迎 新成员 加入群组！\n用户：@new_member\n欢迎加入')
    calls.length=0
+   // Telegram may deliver either form of notice after approval; in particular the
+   // service message does not carry via_join_request.
+   await enqueue(joinNotice(121,approvalTime,902)); await worker()
+   await enqueue({update_id:122,chat_member:{chat,date:approvalTime,old_chat_member:{status:'left'},new_chat_member:{status:'member',user:{id:902}}}});await worker()
+   assert.equal(calls.length,0)
+   assert.equal((await pool.query("SELECT count(*)::int AS n FROM t_telegram_verification WHERE user_id=902")).rows[0].n,1)
+   // A different admission shortly after a real departure must still be verified.
+   await enqueue({update_id:125,message:{chat,date:approvalTime,left_chat_member:{id:902}}})
+   await enqueue(joinNotice(126,approvalTime+1,902));await worker()
+   assert.ok(calls.some(call=>call.method==='restrictChatMember'))
+   const prompt=calls.find(call=>call.method==='sendMessage' && call.payload.chat_id===String(chat.id))
+   assert.match(JSON.stringify(prompt?.payload.reply_markup),/"callback_data":"jv:[0-9]+"/)
+   calls.length=0
    await pool.query('DELETE FROM t_telegram_bot_keyreply WHERE bot_rid=7')
    await verify('join_member',903)
    assert.deepEqual(calls.map(call=>call.method),['restrictChatMember','deleteMessage','deleteMessage'])
    assert.deepEqual(calls.slice(1).map(c=>c.payload),[{chat_id:'-1001234567890',message_id:'110'},{chat_id:'903',message_id:'111'}])
+   calls.length=0
+   await enqueue(joinNotice(201,approvalTime+1,903));await worker()
+   assert.equal(calls.length,0)
   }finally{globalThis.fetch=previousFetch;if(previousActions==null)delete process.env.PLATFORM_TELEGRAM_ACTIONS;else process.env.PLATFORM_TELEGRAM_ACTIONS=previousActions}
  })
  }finally{await pool.end()}

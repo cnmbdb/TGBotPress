@@ -31,6 +31,8 @@
 - [TGBotPress 插件开发文档](https://github.com/cnmbdb/TGBotPress/blob/main/docs/plugin-development.md)
 - [反馈问题](https://github.com/cnmbdb/TGBotPress/issues)：建议附上插件版本、宿主版本和复现步骤，不要提交机器人 Token、私有群链接、验证码或用户隐私数据。
 
-### 入群抓娃娃（0.1.4）
+### 入群抓娃娃（0.1.5）
 
 需要同时更新 TGBotPress 宿主镜像，仅更新 npm 包不会替换 Webhook 和 Telegram 消息处理进程。管理员后台继续走原来的 Access；入群验证通过公开验证域名在机器人的私聊 Mini App 中完成，不使用 Turnstile。群内按钮仅对这次入群的用户有效，其他人点击会收到提示。验证通过后清理群内验证提示和对应私信，不会删除入群通知。旧消息里的按钮无法自动变成新版按钮。
+
+需要审批的入群申请先在私信完成一次验证，审批通过后的 Telegram 入群通知不会再次触发验证。无需审批的直接入群仍会显示群内验证按钮；真正退群后重新加入仍按群组策略验证。
