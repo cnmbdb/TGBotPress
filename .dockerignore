@@ -4,3 +4,4 @@ dist
 .tanstack
 .env*
 *.log
+independent/plugin-dh

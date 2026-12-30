@@ -1,0 +1,32 @@
+name: Publish navigation plugin
+on:
+  push:
+    branches: [dh]
+    paths: ['independent/plugin-dh/**']
+permissions:
+  contents: read
+concurrency:
+  group: publish-plugin-dh
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'cnmbdb/TGBotPress'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: independent/plugin-dh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - run: |
+          npm version "0.1.0-dh.$GITHUB_RUN_NUMBER" --allow-same-version --no-git-tag-version --ignore-scripts
+          npm test
+          npm pack --ignore-scripts
+      - run: npm publish ./*.tgz --ignore-scripts --access public --tag dh-dev
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
