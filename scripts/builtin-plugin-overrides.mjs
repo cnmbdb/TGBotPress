@@ -1,3 +1,4 @@
+import { groupsNpmFallback } from './groups-npm.mjs'
 import { cp, copyFile, lstat, mkdir, readFile, readlink, realpath, rename, rm, symlink, unlink } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 
@@ -76,9 +77,14 @@ async function activatePluginOverride(root, pluginId) {
   await setPackageEntry(packageName, packageRoot, marker.version)
 }
 
-async function restoreBundledPackage(pluginId) {
+async function restoreDefaultPackage(pluginId) {
   const packageName = `@tgbotpress/plugin-${pluginId}`
   const appRoot = await realpath(process.cwd())
+  if (pluginId === 'groups' && process.env.GROUPS_NPM_ONLY === '1') {
+    const target = await groupsNpmFallback(builtinPluginRoot())
+    const { version } = JSON.parse(await readFile(join(target, 'package.json'), 'utf8'))
+    return setPackageEntry(packageName, target, version)
+  }
   const bundledPackage = resolve(appRoot, 'packages', `plugin-${pluginId}`)
   const bundledManifest = JSON.parse(await readFile(join(bundledPackage, 'package.json'), 'utf8'))
   if (bundledManifest.name !== packageName) throw new Error('plugin_update_bundled_identity_invalid')
@@ -90,14 +96,19 @@ export async function activateBuiltinPackageOverrides() {
   for (const pluginId of packageIds) {
     const markerPath = join(root, pluginId, 'active.json')
     try { await lstat(markerPath) } catch (error) {
+      if (pluginId === 'groups' && process.env.GROUPS_NPM_ONLY === '1') {
+        if (error.code !== 'ENOENT') throw error
+        await restoreDefaultPackage(pluginId)
+        continue
+      }
       if (error?.code !== 'ENOENT') console.warn(`Unable to read plugin override storage for ${pluginId}; keeping the bundled package`,error?.code)
       continue
     }
     try {
       await activatePluginOverride(root, pluginId)
     } catch (error) {
-      console.error(`Unable to activate plugin override for ${pluginId}; restoring the bundled package`, error)
-      await restoreBundledPackage(pluginId)
+      console.error(`Unable to activate plugin override for ${pluginId}; restoring the default package`, error)
+      await restoreDefaultPackage(pluginId)
       try {
         const backup = await preserveAndDisableMarker(markerPath)
         console.error(`Disabled invalid plugin override marker for ${pluginId}; backup saved as ${backup}`)
