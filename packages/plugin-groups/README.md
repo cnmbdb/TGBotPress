@@ -27,7 +27,7 @@
 
 ## 开发与反馈
 
-- [群组管理插件开发分支](https://github.com/cnmbdb/TGBotPress/tree/plugin/groups)
+- [群组管理插件开发分支](https://github.com/cnmbdb/TGBotPress/tree/qz)
 - [TGBotPress 插件开发文档](https://github.com/cnmbdb/TGBotPress/blob/main/docs/plugin-development.md)
 - [反馈问题](https://github.com/cnmbdb/TGBotPress/issues)：建议附上插件版本、宿主版本和复现步骤，不要提交机器人 Token、私有群链接、验证码或用户隐私数据。
 
@@ -40,7 +40,7 @@
 ### 独立开发与更新（宿主 1.1.0 起）
 
 - 群组管理、群管中心、用户、充值订单和交易的页面，以及入群验证 Worker、Mini App 和插件数据库升级都随 npm 包交付。宿主只负责登入鉴权、固定的路由、共享 UI 和进程管理。
-- 群组插件只由 `plugin/groups` 的 GitHub Actions 发布；改插件目录并提升 `package.json` 与 `src/index.js` 的版本。普通插件迭代不需要构建或部署宿主镜像。保留 `runtimeApi: 1` 和已发布的导出接口。
+- 在 `qz` 分支开发群组插件。推送插件改动后 GitHub Actions 自动发布到 `groups-dev`，发布 `latest` 正式版时需同步提升 `package.json` 与 `src/index.js` 的版本。普通插件迭代不需要构建或部署宿主镜像。保留 `runtimeApi: 1` 和已发布的导出接口。
 - 修改运行代码或页面后，从仓库根执行 `npm run build:plugin:groups`，一起提交生成的运行文件、类型声明和 `assets/admin/`。插件样式可写在 `assets/admin/theme.css`，并限定在 `.tgbotpress-groups-plugin` 内。
 - 数据库变更在插件 `migrations/` 新增编号 SQL 文件，并在 manifest 的 `migrations` 中列出；不要改已有文件。升级按顺序、事务执行并记校验值。包检查或迁移失败时不切换当前版本。
 - Railway 用已有持久卷保存插件。镜像启动只初始化插件目录的权限，应用始终以 `node` 运行，不需要把应用改成 root。后台更新会在现有容器内短暂重启 Web/Worker 以加载插件，不会创建 Railway 部署；页面如仍显示旧版，刷新浏览器即可。当前热更新流程要求 `PLATFORM_PROCESS_MODE=all`，不适用于未协调的多副本部署。

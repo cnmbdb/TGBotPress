@@ -1,8 +1,8 @@
-name: Publish Groups plugin from its branch
+name: Publish Groups plugin from qz
 
 on:
   push:
-    branches: ['plugin/groups']
+    branches: ['qz']
     paths:
       - 'packages/plugin-groups/**'
       - 'src/server/group-import.test.mjs'
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/plugin/groups' && github.repository == 'cnmbdb/TGBotPress'
+    if: github.ref == 'refs/heads/qz' && github.repository == 'cnmbdb/TGBotPress'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -79,7 +79,7 @@ jobs:
           const stable = previousPkg.version !== pkg.version
           const delta = pkg.version.split('.').map(BigInt).map((part, i) => part - BigInt(previousPkg.version.split('.')[i])).find(part => part !== 0n)
           if (stable && !(delta > 0n)) throw new Error('A stable release must increase the package version')
-          const version = stable ? pkg.version : `${base[1]}.${base[2]}.${BigInt(base[3]) + 1n}-groups.${run}`
+          const version = stable ? pkg.version : `${base[1]}.${base[2]}.${BigInt(base[3]) + 1n}-qz.${run}`
           pkg.version = version
           const entry = fs.readFileSync('src/index.js', 'utf8')
           const previous = `id: 'groups', version: '${manifest.version}'`
