@@ -1,0 +1,37 @@
+name: Publish independent image plugin
+on:
+  push:
+    branches: [image]
+    paths: ['standalone/image/**', '.github/workflows/publish-image.yml']
+permissions:
+  contents: read
+concurrency:
+  group: npm-plugin-image
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'cnmbdb/TGBotPress' && github.ref == 'refs/heads/image'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: standalone/image
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Prepare development release
+        run: |
+          npm version "0.1.0-dev.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" --no-git-tag-version --ignore-scripts
+          node --test
+          npm pack --ignore-scripts
+      - name: Publish development package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          test -n "$NODE_AUTH_TOKEN"
+          npm publish ./tgbotpress-plugin-image-*.tgz --access public --tag dev --ignore-scripts

@@ -1,0 +1,9 @@
+{
+  "name": "@tgbotpress/plugin-image",
+  "version": "0.1.0-dev.0",
+  "description": "TGBotPress Token 中转站文生图插件",
+  "type": "module",
+  "engines": {"node": ">=22"},
+  "exports": "./src/index.js",
+  "files": ["src/index.js"]
+}
